@@ -20,7 +20,8 @@
     "url": "git+https://github.com/marden-melo/hangup.git"
   },
   "license": "MIT",
-  "author": "Marden Melo",
+  "author": "Marden Melo (https://github.com/marden-melo)",
+  "funding": "https://link.mercadopago.com.br/hangup",
   "type": "module",
   "exports": {
     ".": {
