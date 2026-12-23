@@ -171,7 +171,7 @@ A new fault is a few lines in one file, and measuring another client is a single
 
 ## Support
 
-Hangup is free and will stay free. If it saved you some time, you can [support it with any amount](https://link.mercadopago.com.br/hangup) (in Brazilian reais, through Mercado Pago), or give it a star so that more people find it.
+Hangup is free and will stay free. If it saved you some time, you can [support it on GitHub Sponsors](https://github.com/sponsors/marden-melo), from any country, or [through Mercado Pago](https://link.mercadopago.com.br/hangup) if you are in Brazil, or give it a star so that more people find it.
 
 ## About the phone booth
 
