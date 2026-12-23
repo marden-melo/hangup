@@ -163,7 +163,7 @@ await hangup.close()
 
 - Precisa do Node.js 22.18 ou mais novo. O seu agente pode ser escrito em qualquer linguagem.
 - Cobre MCP por Streamable HTTP. Servidores que rodam por stdio ainda não estão cobertos.
-- É testado em macOS e Linux. Deve funcionar no Windows, mas ninguém conferiu.
+- É testado em macOS, Linux e Windows.
 
 ## Como contribuir
 
