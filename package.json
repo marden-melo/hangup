@@ -1,6 +1,6 @@
 {
   "name": "hangup",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Hang up on your AI agent. Breaks MCP connections on purpose and measures how long your agent stays stuck.",
   "keywords": [
     "mcp",

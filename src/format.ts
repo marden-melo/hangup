@@ -15,6 +15,9 @@ export function formatDuration(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
 }
 
+/** What the command printed, without the codes that could take over the terminal. */
+export const plain = (text: string) => stripVTControlCharacters(text).replace(/[^\P{Cc}\t\n]/gu, '')
+
 const pad = (text: string, width: number) =>
   text + ' '.repeat(Math.max(0, width - stripVTControlCharacters(text).length))
 
@@ -36,9 +39,15 @@ function formatRow(fault: FaultName | null, label: Label, time: string, note = '
 }
 
 export function formatResult(result: Result): string {
-  const { fault, outcome, ms, killed, exitCode, signal } = result
+  const { fault, outcome, ms, upTo, killed, exitCode, signal } = result
   const time = outcome === 'missed' ? '' : `${killed ? '> ' : ''}${formatDuration(ms)}`
-  const ending = exitCode ? `, exit code ${exitCode}` : signal && !killed ? `, ${signal}` : ''
+  const ending = exitCode
+    ? `, exit code ${exitCode}`
+    : signal && !killed
+      ? `, ${signal}`
+      : upTo
+        ? `, skipped some work and may have been stuck for up to ${formatDuration(upTo)}`
+        : ''
   return formatRow(fault, outcome, time, ending)
 }
 

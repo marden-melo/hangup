@@ -29,7 +29,7 @@ Then put the command that runs it after `--`:
 npx hangup -- node agent.js
 ```
 
-Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends. What your command usually does after the call, such as asking the model for the next step, is not counted. If it fails and skips that work, all of the time counts.
+Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends. What your command usually does after the call, such as asking the model for the next step, is not counted. If it fails and skips that work, all of the time counts. If it ends well but skips part of that work, Hangup can't always tell why, and the row says for how long it may have been stuck.
 
 It comes with a small MCP server that has one tool, `echo`. To test with your own tools, put Hangup in front of your server. It passes everything along except the calls it breaks, and those never reach your server:
 
@@ -139,7 +139,7 @@ Add the address it prints to the app and use it as usual. Hangup tells you when 
 | `--method <name>` | `tools/call` | The call to break, such as `initialize` or `tools/list`  |
 | `--times <n>`     | all of them  | Break only the first calls and answer the next ones      |
 | `--max <time>`    | `10s`        | Longer than this is stuck                                |
-| `--wait <time>`   | `70s`        | Stop measuring after this                                |
+| `--wait <time>`   | `70s`        | Stop measuring after this. Never less than `--max`       |
 | `--jobs <n>`      | all of them  | Commands at the same time. Use 1 if yours cannot overlap |
 | `--port <n>`      | `4870`       | Port for `hangup serve`                                  |
 | `--json`          |              | Print the results as JSON                                |

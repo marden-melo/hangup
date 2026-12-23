@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { delay } from './delay.ts'
+import { delay, ENDING_MS } from './delay.ts'
 import type { Wait } from './delay.ts'
 import { faultNames, faults, toFaultName } from './faults.ts'
 import type { FaultName } from './faults.ts'
@@ -46,6 +46,11 @@ export interface Result {
   ms: number
   /** The command was still running when the wait was over, so the real delay is longer than `ms`. */
   killed: boolean
+  /**
+   * Set when the command ended well but sooner than usual, so it skipped some of its work, and
+   * nothing showed whether it was stuck in the meantime. The delay is somewhere up to this, in ms.
+   */
+  upTo?: number
   /** How many times the command made the call. */
   calls: number
   /** Null when a signal ended the command. */
@@ -58,6 +63,8 @@ export interface Result {
 export const DEFAULT_MAX = 10_000
 export const DEFAULT_WAIT = 70_000
 const MAX_OUTPUT = 20_000
+// Node runs a longer timer at once.
+const MAX_TIMER = 2 ** 31 - 1
 
 /**
  * Runs the command once with nothing broken and then once per fault.
@@ -65,7 +72,7 @@ const MAX_OUTPUT = 20_000
  */
 export async function runFaults(options: RunOptions): Promise<Result[]> {
   const { signal, onResult } = options
-  const chosen = (options.faults ?? faultNames).map(toFaultName)
+  const chosen = [...new Set((options.faults ?? faultNames).map(toFaultName))]
   const { result: healthy, usual } = await runOnce(options, null)
   signal?.throwIfAborted()
   onResult?.(healthy)
@@ -82,7 +89,8 @@ export async function runFaults(options: RunOptions): Promise<Result[]> {
       onResult?.(result)
     }
   }
-  await Promise.all(Array.from({ length: options.jobs ?? chosen.length }, work))
+  const jobs = Math.min(options.jobs ?? Infinity, chosen.length)
+  await Promise.all(Array.from({ length: jobs }, work))
   signal?.throwIfAborted()
 
   return [healthy, ...chosen.flatMap((fault) => results.get(fault) ?? [])]
@@ -91,6 +99,28 @@ export async function runFaults(options: RunOptions): Promise<Result[]> {
 /** The commands that are still running. They must not outlive this process. */
 const running = new Set<ChildProcess>()
 const killRunning = () => running.forEach(killTree)
+/** The default action of a signal ends this process without an `exit` event. */
+const killAndStop = (signal: NodeJS.Signals) => {
+  killRunning()
+  process.kill(process.pid, signal)
+}
+const watched = new Set<NodeJS.Signals>()
+
+function watchProcess(): void {
+  process.on('exit', killRunning)
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const) {
+    // A program that handles the signal decides what to do, and stops us with `signal`.
+    if (process.listenerCount(signal) > 0) continue
+    watched.add(signal)
+    process.once(signal, killAndStop)
+  }
+}
+
+function unwatchProcess(): void {
+  process.off('exit', killRunning)
+  for (const signal of watched) process.off(signal, killAndStop)
+  watched.clear()
+}
 
 /** `usual` is what the command takes after the call when nothing is broken. */
 async function runOnce(
@@ -101,8 +131,9 @@ async function runOnce(
   const { command, max = DEFAULT_MAX, signal } = options
   const wait = Math.max(max, options.wait ?? DEFAULT_WAIT)
   const waits: Wait[] = []
+  /** When each broken call that is still waiting began. */
+  const open = new Map<number, number>()
   let calls = 0
-  let broken = 0
   let calledAt: number | undefined
   let killed = false
   let output = ''
@@ -114,10 +145,13 @@ async function runOnce(
   }
   const killAfter = (ms: number) => {
     clearTimeout(timer)
-    timer = setTimeout(() => {
-      killed = true
-      kill()
-    }, ms)
+    timer = setTimeout(
+      () => {
+        killed = true
+        kill()
+      },
+      Math.min(ms, MAX_TIMER),
+    )
   }
 
   const server = await startHangup({
@@ -128,13 +162,15 @@ async function runOnce(
     onEvent(event) {
       if (event.type === 'gave-up') {
         const to = performance.now() - calledAt!
+        open.delete(event.call)
         waits.push({ from: to - event.ms, to, cancelled: event.cancelled })
         return
       }
       calls++
-      if (event.type === 'broken') broken++
-      if (calledAt !== undefined) return
-      calledAt = performance.now()
+      const first = calledAt === undefined
+      calledAt ??= performance.now()
+      if (event.type === 'broken') open.set(event.call, performance.now() - calledAt)
+      if (!first) return
       if (fault === null) return
       killAfter(usual + wait)
       options.onBroken?.(fault, usual)
@@ -144,9 +180,9 @@ async function runOnce(
   try {
     options.onStart?.(fault)
     const startedAt = performance.now()
-    const [program, ...args] = command.map((part) => part.replaceAll('{url}', server.url))
+    const [program, ...args] = command.map((part) => part.replaceAll('{url}', () => server.url))
     child = await start(program!, args, { ...process.env, HANGUP_URL: server.url })
-    if (running.size === 0) process.on('exit', killRunning)
+    if (running.size === 0) watchProcess()
     running.add(child)
     for (const stream of [child.stdout, child.stderr]) {
       stream?.setEncoding('utf8').on('data', (text: string) => {
@@ -170,9 +206,9 @@ async function runOnce(
 
     const exitCode = killed ? null : child.exitCode
     const took = endedAt - (calledAt ?? startedAt)
-    // Its connection may close a little after the command ended, too late to be seen here.
-    if (fault && faults[fault].holds && broken > waits.length) {
-      waits.push({ from: 0, to: took, cancelled: false })
+    // Connections may close a little after the command ended, too late to be seen here.
+    if (fault && faults[fault].holds) {
+      for (const from of open.values()) waits.push({ from, to: took, cancelled: false })
     }
     const ms =
       fault === null
@@ -181,16 +217,28 @@ async function runOnce(
           ? took - usual
           : delay({ took, usual, failed: exitCode !== 0, waits })
     const stuck = fault !== null && (killed || ms > max)
+    const unclear =
+      fault !== null && exitCode === 0 && !waits.length && took > max && took < usual - ENDING_MS
     const outcome = calledAt === undefined ? 'missed' : stuck ? 'stuck' : 'ok'
     return {
-      result: { fault, outcome, ms, killed, calls, exitCode, signal: child.signalCode, output },
+      result: {
+        fault,
+        outcome,
+        ms,
+        ...(unclear && { upTo: took }),
+        killed,
+        calls,
+        exitCode,
+        signal: child.signalCode,
+        output,
+      },
       usual: took,
     }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', kill)
     if (child) running.delete(child)
-    if (running.size === 0) process.off('exit', killRunning)
+    if (running.size === 0) unwatchProcess()
     await server.close()
   }
 }
@@ -238,7 +286,10 @@ function closed(child: ChildProcess): Promise<void> {
   return new Promise((resolve) => child.on('close', () => resolve()))
 }
 
-/** Stops the command and everything it started, even if the command itself has ended. */
+/**
+ * Stops the command and everything it started, even if the command itself has ended.
+ * Windows can't find what a command started once it has ended.
+ */
 function killTree(child: ChildProcess): void {
   if (child.pid === undefined) return
   if (process.platform === 'win32') {

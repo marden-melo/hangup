@@ -192,3 +192,39 @@ test('stops when it is aborted', async () => {
   assert.ok(!seen.includes('stall'))
   assert.ok(performance.now() - startedAt < 15_000)
 })
+
+test('repeats no fault, and accepts huge numbers', async () => {
+  const faults: FaultName[] = ['http-500', 'http-500']
+  const results = await run({}, { faults, jobs: 1e11, wait: 1e12 })
+  assert.deepEqual(table(results), [
+    [null, 'ok', false],
+    ['http-500', 'ok', false],
+  ])
+})
+
+test('says when it cannot tell whether the command was stuck', async () => {
+  // Nothing shows that it was waiting, and it skipped the end of its usual work.
+  const script = `
+    const work = fetch(process.env.HANGUP_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo"}}',
+    })
+    work.then((r) => (r.ok ? r.json() : Promise.reject())).then(
+      () => setTimeout(() => {}, 4000),
+      () => setTimeout(() => {}, 1500),
+    )`
+  const command = [process.execPath, '-e', script] as const
+  const [, unclear] = await runFaults({ command, faults: ['http-500'], max: 500 })
+  assert.equal(unclear!.outcome, 'ok')
+  assert.ok(unclear!.upTo! >= 1500, `up to ${unclear!.upTo}`)
+  const [, clear] = await runFaults({ command, faults: ['http-500'], max: 60_000 })
+  assert.equal(clear!.upTo, undefined)
+})
+
+test('puts an address with $ in the arguments as it is', async () => {
+  const target = 'http://127.0.0.1:9/mcp?k=a$$b$&c'
+  const command = [process.execPath, '-p', 'process.argv[1]', '{url}'] as const
+  const [healthy] = await runFaults({ command, target })
+  assert.ok(healthy!.output.trim().endsWith('?k=a$$b$&c'), healthy!.output)
+})

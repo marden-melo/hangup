@@ -17,7 +17,7 @@ export type HangupEvent =
    * The client stopped waiting for a broken call, `ms` after it was broken. It either
    * cancelled the call or closed a connection that the fault keeps open.
    */
-  | { type: 'gave-up'; id: Message['id']; ms: number; cancelled: boolean }
+  | { type: 'gave-up'; id: Message['id']; ms: number; cancelled: boolean; call: number }
 
 export interface HangupOptions {
   /** How to break the calls. Without it every call is answered. */
@@ -46,6 +46,7 @@ interface BrokenCall {
   /** Every client counts its calls from the start, so the id alone is not enough. */
   session: unknown
   at: number
+  call: number
 }
 
 const LOCAL_HOST = /^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost)(?::\d+)?$/
@@ -54,13 +55,17 @@ const LOCAL_HOST = /^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost)(?::\d+)?$/
 export async function startHangup(options: HangupOptions = {}): Promise<Hangup> {
   const { method = 'tools/call', times = Infinity, onEvent } = options
   const target = options.target === undefined ? undefined : new URL(options.target)
+  if (target && !/^https?:$/.test(target.protocol)) {
+    throw new Error('The target must be an http or https address.')
+  }
   let fault = options.fault && toFaultName(options.fault)
   let calls = 0
   const waiting = new Set<BrokenCall>()
 
   function giveUp(call: BrokenCall | undefined, cancelled: boolean): void {
     if (!call || !waiting.delete(call)) return
-    onEvent?.({ type: 'gave-up', id: call.id, ms: performance.now() - call.at, cancelled })
+    const ms = performance.now() - call.at
+    onEvent?.({ type: 'gave-up', id: call.id, ms, cancelled, call: call.call })
   }
 
   function handle(req: IncomingMessage, res: ServerResponse, body: Buffer): void {
@@ -78,9 +83,9 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
     const call = messages?.find((message) => isRequest(message) && message.method === method)
     if (call) {
       if (fault && calls < times) {
-        const brokenCall = { id: call.id, session, at: performance.now() }
+        const brokenCall = { id: call.id, session, at: performance.now(), call: ++calls }
         waiting.add(brokenCall)
-        onEvent?.({ type: 'broken', id: call.id, method, call: ++calls })
+        onEvent?.({ type: 'broken', id: call.id, method, call: calls })
         allowWebApp(req, res)
         faults[fault].apply(res, call.id)
         if (faults[fault].holds) {
@@ -105,7 +110,9 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
   const server = createServer((req, res) => {
     // A website open in your browser must not reach your server through this one.
     const { host = '', origin = 'localhost' } = req.headers
-    if (!LOCAL_HOST.test(host) || !LOCAL_HOST.test(origin)) {
+    // An image or a link in it sends no origin, but the browser says where it comes from.
+    const hidden = !req.headers.origin && req.headers['sec-fetch-site'] === 'cross-site'
+    if (hidden || !LOCAL_HOST.test(host) || !LOCAL_HOST.test(origin)) {
       sendJson(res, 403, { error: 'Hangup only answers local requests.' })
       return
     }
@@ -171,9 +178,15 @@ function forward(req: IncomingMessage, res: ServerResponse, body: Buffer, target
   const send = target.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = { ...req.headers, host: target.host }
   const upstream = send(target, { method: req.method, path: req.url, headers }, (answered) => {
+    const { statusCode: status = 0 } = answered
+    if (status < 200 || status > 999) {
+      answered.resume()
+      sendJson(res, 502, { error: `${target.origin} answered with the invalid status ${status}.` })
+      return
+    }
     const { location } = answered.headers
     if (location) answered.headers.location = throughHangup(location, target)
-    res.writeHead(answered.statusCode ?? 502, answered.headers)
+    res.writeHead(status, answered.headers)
     // A stream may stay quiet for a long time, and the client is waiting to know that it is open.
     res.flushHeaders()
     answered.pipe(res)

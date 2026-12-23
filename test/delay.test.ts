@@ -26,5 +26,7 @@ test('does not trust a connection that closed as the command ended', () => {
   // It gave up after 5 s, left the connection open and did its usual work.
   assert.equal(delay({ ...base, took: 15_000, waits: [wait(0, 14_990)] }), 5000)
   // It ended too soon to have done its usual work.
-  assert.equal(delay({ ...base, took: 8000, waits: [wait(0, 7990)] }), 8000)
+  assert.equal(delay({ ...base, took: 8000, waits: [wait(0, 7990)] }), 7990)
+  // It gave up twice, with some work in between.
+  assert.equal(delay({ ...base, took: 8000, waits: [wait(0, 1000), wait(6990, 7990)] }), 2000)
 })

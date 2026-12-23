@@ -2,7 +2,7 @@
 import { constants } from 'node:os'
 import { parseArgs, styleText } from 'node:util'
 import { faultNames, faults, toFaultName } from './faults.ts'
-import { formatDuration, formatResult, formatSummary, parseDuration } from './format.ts'
+import { formatDuration, formatResult, formatSummary, parseDuration, plain } from './format.ts'
 import { startLiveRows } from './live.ts'
 import { DEFAULT_MAX, DEFAULT_WAIT, runFaults } from './run.ts'
 import { startHangup } from './server.ts'
@@ -10,7 +10,7 @@ import { version } from './version.ts'
 
 const DEFAULT_PORT = 4870
 const HOW_TO_FIX = 'https://github.com/marden-melo/hangup#fix'
-const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const
 
 const HELP = `
   Breaks MCP connections on purpose and measures how long your agent stays stuck.
@@ -27,7 +27,7 @@ const HELP = `
         --method <name>    the call to break (default tools/call)
         --times <n>        break only the first n calls, to see your agent recover
         --max <time>       longer than this is stuck (default ${formatDuration(DEFAULT_MAX)})
-        --wait <time>      stop measuring after this (default ${formatDuration(DEFAULT_WAIT)})
+        --wait <time>      stop measuring after this, at least --max (default ${formatDuration(DEFAULT_WAIT)})
         --jobs <n>         commands at the same time (default all)
         --port <n>         port for serve (default ${DEFAULT_PORT})
         --json             print the results as JSON
@@ -96,7 +96,7 @@ function readOptions(args: string[]) {
 
 type Options = ReturnType<typeof readOptions>
 
-const indent = (text: string) => text.trimEnd().replace(/^/gm, '    ')
+const indent = (text: string) => plain(text).trimEnd().replace(/^/gm, '    ')
 
 async function run(options: Options, command: [string, ...string[]]): Promise<number> {
   const { json, verbose, max } = options
@@ -176,6 +176,8 @@ async function serve(options: Options): Promise<void> {
     if (error.code !== 'EADDRINUSE') throw error
     throw new Error(`Port ${options.port} is in use. Choose another one with --port.`)
   })
+  // Whoever was reading the log has gone, as in `hangup serve | head`.
+  process.stdout.on('error', () => void server.close().then(() => process.exit(0)))
   console.log(`\n  ${styleText('bold', 'hangup')}  ${server.url}`)
   console.log(`  ${styleText('dim', `${fault}: ${faults[fault].summary}`)}\n`)
   if (!faults[fault].holds) {

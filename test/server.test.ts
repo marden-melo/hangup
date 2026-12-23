@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
+import { createServer as createTcpServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -317,4 +318,25 @@ test('says when the target cannot be reached', async (t) => {
   const response = await post(url, call)
   assert.equal(response.status, 502)
   assert.match((await json(response)).error, /^Could not reach http:\/\/127\.0\.0\.1:1/)
+})
+
+test('refuses a hidden request of a website, and a target that is not a website', async (t) => {
+  const hangup = await start(t)
+  const headers = { 'sec-fetch-site': 'cross-site' }
+  assert.equal((await fetch(hangup.url, { headers })).status, 403)
+  const origin = 'http://localhost:3000'
+  assert.notEqual((await fetch(hangup.url, { headers: { ...headers, origin } })).status, 403)
+  await assert.rejects(startHangup({ target: 'ftp://example.com' }), /http or https/)
+})
+
+test('survives a target that answers with an invalid status', async (t) => {
+  const broken = createTcpServer((socket) => {
+    socket.on('error', () => undefined)
+    socket.once('data', () => socket.end('HTTP/1.1 099 Odd\r\ncontent-length: 0\r\n\r\n'))
+  }).listen(0, '127.0.0.1')
+  await once(broken, 'listening')
+  t.after(() => broken.close())
+  const { port } = broken.address() as AddressInfo
+  const hangup = await start(t, { target: `http://127.0.0.1:${port}/mcp` })
+  assert.equal((await fetch(hangup.url)).status, 502)
 })

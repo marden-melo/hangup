@@ -7,7 +7,7 @@ export interface Wait {
 }
 
 // A command closes its connections as it ends, so one that closes this late says nothing.
-const ENDING_MS = 500
+export const ENDING_MS = 500
 
 /**
  * How long a broken call delayed a command that ended `took` ms after it, when it
@@ -24,13 +24,13 @@ export function delay(run: {
   // It gave up without its usual work, which can't be told apart from being stuck.
   if (failed) return took
   const seen = waits.filter((wait) => wait.cancelled || wait.to < took - ENDING_MS)
-  // Still waiting at the end, and it ended sooner than usual: it never got to its usual work.
-  if (seen.length < waits.length && took < usual) return took
+  // Still waiting at the end, and it ended sooner than usual: it was waiting, not working.
+  if (seen.length < waits.length && took < usual) return covered(waits)
   return Math.max(took - usual, covered(seen))
 }
 
 /** The time covered by the waits, counting once the parts in which they overlap. */
-function covered(waits: Wait[]): number {
+function covered(waits: readonly Wait[]): number {
   let total = 0
   let end = 0
   for (const { from, to } of waits.toSorted((a, b) => a.from - b.from)) {
