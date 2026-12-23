@@ -35,9 +35,11 @@ function formatRow(fault: FaultName | null, label: Label, time: string, note = '
   return `  ${pad(fault ?? 'healthy', 10)}${pad(labels[label], 8)}${time.padStart(9)}   ${summary}`
 }
 
-export function formatResult({ fault, outcome, ms, killed, exitCode }: Result): string {
+export function formatResult(result: Result): string {
+  const { fault, outcome, ms, killed, exitCode, signal } = result
   const time = outcome === 'missed' ? '' : `${killed ? '> ' : ''}${formatDuration(ms)}`
-  return formatRow(fault, outcome, time, exitCode ? `, exit code ${exitCode}` : '')
+  const ending = exitCode ? `, exit code ${exitCode}` : signal && !killed ? `, ${signal}` : ''
+  return formatRow(fault, outcome, time, ending)
 }
 
 /** A command that is still running. */

@@ -1,0 +1,47 @@
+# Measures the clients in the table of the README. Run it by hand from the Actions tab.
+name: Clients
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.example }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        example:
+          - official-sdk-v1.js
+          - official-sdk-v2.js
+          - ai-sdk.js
+          - official-sdk-python.py
+          - fastmcp-client.py
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the Python clients
+        if: endsWith(matrix.example, '.py')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet mcp fastmcp
+          "$RUNNER_TEMP/python/bin/pip" list | grep -iE '^(mcp|fastmcp) '
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Measure
+        run: |
+          case "$EXAMPLE" in *.py) program=python ;; *) program=node ;; esac
+          # Exit code 1 means that the client got stuck, which is a result and not a failure.
+          node src/cli.ts --wait 6m -- "$program" "examples/$EXAMPLE" || [ $? -eq 1 ]
+        env:
+          EXAMPLE: ${{ matrix.example }}

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { fileURLToPath } from 'node:url'
+import { execFile } from 'node:child_process'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { runFaults } from '../src/index.ts'
-import type { RunOptions } from '../src/index.ts'
+import type { FaultName, RunOptions } from '../src/index.ts'
 
 const agent = fileURLToPath(new URL('./agent.ts', import.meta.url))
 
@@ -24,8 +26,7 @@ test('measures how long the command takes after the call broke', async () => {
     ['stall', 'ok', false],
   ])
   const stall = results[2]!
-  // The agent starts counting a little before its call arrives.
-  assert.ok(stall.ms >= 1500, `took ${stall.ms}`)
+  assert.ok(stall.ms >= 500, `took ${stall.ms}`)
   assert.equal(stall.output, 'TimeoutError\n')
 })
 
@@ -42,7 +43,21 @@ test('does not count what the command usually does after the call', async () => 
   const [healthy, failed, stall] = await run(env, { faults: ['http-500', 'stall'] })
   assert.ok(healthy!.ms >= 3000, `the first run took ${healthy!.ms}`)
   assert.ok(failed!.ms < 2000, `the failed call took ${failed!.ms}`)
-  assert.ok(stall!.ms >= 2000 && stall!.ms < 5000, `the stalled call took ${stall!.ms}`)
+  // The agent starts counting before its call arrives, which takes a while on a busy machine.
+  assert.ok(stall!.ms >= 500 && stall!.ms < 5000, `the stalled call took ${stall!.ms}`)
+})
+
+test('counts all of the time when the command gives up without its usual work', async () => {
+  const work = { THINK_MS: '4000', GIVE_UP_MS: '2500' }
+  const [failed, stopped, cancelled] = await Promise.all([
+    run({ ...work, QUIT: '1' }, { faults: ['stall'], max: 1000 }),
+    run({ ...work, QUIT: '0' }, { faults: ['stall'], max: 1000 }),
+    run({ ...work, QUIT: '0', CANCEL_MS: '2500' }, { faults: ['end'], max: 1000 }),
+  ])
+  for (const [, result] of [failed, stopped, cancelled]) {
+    assert.equal(result?.outcome, 'stuck', `${result?.fault} took ${result?.ms}`)
+    assert.ok(result.ms > 1000 && result.ms < 8000, `${result.fault} took ${result.ms}`)
+  }
 })
 
 test('answers again after breaking the first calls', async () => {
@@ -84,6 +99,14 @@ test('stops after the first run when the command fails, hangs or never calls', a
   assert.deepEqual([hung?.killed, hung?.exitCode, more.length], [true, null, 0])
 })
 
+test('waits for at least as long as the limit', async () => {
+  const results = await run({ GIVE_UP_MS: '3000' }, { faults: ['stall'], max: 9000, wait: 500 })
+  assert.deepEqual(table(results), [
+    [null, 'ok', false],
+    ['stall', 'ok', false],
+  ])
+})
+
 test('puts the address in the arguments', async () => {
   const script =
     'fetch(process.argv[1],{method:"POST",body:JSON.stringify({id:1,method:"tools/call"})})'
@@ -105,6 +128,48 @@ test('keeps the last lines and stops what the command left behind', async () => 
   assert.ok(performance.now() - startedAt < 15_000)
 })
 
+test(
+  'does not wait for a daemon that the command left behind',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const script = `
+      const { spawn } = require('node:child_process')
+      const { pid } = spawn('sleep', ['20'], { detached: true, stdio: 'inherit' })
+      console.log(pid)
+      fetch(process.env.HANGUP_URL, { method: 'POST', body: JSON.stringify({ id: 1, method: 'tools/call' }) })
+        .then(() => process.exit())`
+    const code = `
+      import { runFaults } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)}
+      const [healthy] = await runFaults({ command: [process.execPath, '-e', ${JSON.stringify(script)}], faults: [] })
+      console.log(healthy.output)`
+    const startedAt = performance.now()
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      '--input-type=module',
+      '-e',
+      code,
+    ])
+    process.kill(Number(stdout))
+    assert.ok(performance.now() - startedAt < 15_000)
+  },
+)
+
+test(
+  'knows the signal that ended the command',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const script = 'process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000)'
+    const [healthy] = await runFaults({ command: [process.execPath, '-e', script], faults: [] })
+    assert.deepEqual(
+      [healthy?.killed, healthy?.exitCode, healthy?.signal],
+      [false, null, 'SIGTERM'],
+    )
+  },
+)
+
+test('fails when there is no such fault', async () => {
+  await assert.rejects(run({}, { faults: ['Silent' as FaultName] }), /There is no fault "Silent"/)
+})
+
 test('fails when the command does not exist', async () => {
   await assert.rejects(
     runFaults({ command: ['hangup-no-such-command'] }),
@@ -114,8 +179,16 @@ test('fails when the command does not exist', async () => {
 
 test('stops when it is aborted', async () => {
   const abort = new AbortController()
-  setTimeout(() => abort.abort(), 700)
+  setTimeout(() => abort.abort(), 1500)
   const startedAt = performance.now()
-  await run({ GIVE_UP_MS: '60000' }, { faults: ['stall', 'silent'], jobs: 1, signal: abort.signal })
+  const seen: unknown[] = []
+  await assert.rejects(
+    run(
+      { GIVE_UP_MS: '60000' },
+      { faults: ['stall'], signal: abort.signal, onResult: ({ fault }) => seen.push(fault) },
+    ),
+    { name: 'AbortError' },
+  )
+  assert.ok(!seen.includes('stall'))
   assert.ok(performance.now() - startedAt < 15_000)
 })

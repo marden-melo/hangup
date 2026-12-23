@@ -1,7 +1,7 @@
 #!/usr/bin/env node
+import { constants } from 'node:os'
 import { parseArgs, styleText } from 'node:util'
-import { faultNames, faults, isFaultName } from './faults.ts'
-import type { FaultName } from './faults.ts'
+import { faultNames, faults, toFaultName } from './faults.ts'
 import { formatDuration, formatResult, formatSummary, parseDuration } from './format.ts'
 import { startLiveRows } from './live.ts'
 import { DEFAULT_MAX, DEFAULT_WAIT, runFaults } from './run.ts'
@@ -9,6 +9,8 @@ import { startHangup } from './server.ts'
 import { version } from './version.ts'
 
 const DEFAULT_PORT = 4870
+const HOW_TO_FIX = 'https://github.com/marden-melo/hangup#fix'
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 const HELP = `
   Breaks MCP connections on purpose and measures how long your agent stays stuck.
@@ -20,7 +22,7 @@ const HELP = `
   Your command finds the server at $HANGUP_URL, or at {url} in its arguments.
 
   Options
-    -f, --fault <name>     only this fault, can be repeated (serve: default end)
+    -f, --fault <name>     only this fault, can be repeated (serve: default silent)
     -t, --target <url>     break the calls to your own MCP server
         --method <name>    the call to break (default tools/call)
         --times <n>        break only the first n calls, to see your agent recover
@@ -67,32 +69,28 @@ function readOptions(args: string[]) {
     if (ms === undefined) throw new UsageError(`--${name} must be a time such as 500ms, 10s or 2m.`)
     return ms
   }
-  const integer = (name: 'jobs' | 'port' | 'times', min: number) => {
+  const integer = (name: 'jobs' | 'port' | 'times', min: number, max = Infinity) => {
     const text = values[name]
     if (text === undefined) return undefined
-    if (!/^\d+$/.test(text) || Number(text) < min) {
-      throw new UsageError(`--${name} must be a whole number${min > 0 ? `, at least ${min}` : ''}.`)
+    if (!/^\d+$/.test(text) || Number(text) < min || Number(text) > max) {
+      const range = max === Infinity ? `, at least ${min}` : ` from ${min} to ${max}`
+      throw new UsageError(`--${name} must be a whole number${range}.`)
     }
     return Number(text)
   }
-  const chosen = (values.fault ?? []).map((name): FaultName => {
-    if (isFaultName(name)) return name
-    throw new UsageError(`There is no fault "${name}". Choose from ${faultNames.join(', ')}.`)
-  })
   if (values.target !== undefined && !/^https?:$/.test(URL.parse(values.target)?.protocol ?? '')) {
     throw new UsageError('--target must be an http or https address.')
   }
 
-  const max = duration('max', DEFAULT_MAX)
   return {
     ...values,
     positionals,
-    faults: chosen.length > 0 ? chosen : undefined,
-    max,
-    wait: Math.max(max, duration('wait', DEFAULT_WAIT)),
+    faults: values.fault?.map(toFaultName),
+    max: duration('max', DEFAULT_MAX),
+    wait: duration('wait', DEFAULT_WAIT),
     times: integer('times', 1),
     jobs: integer('jobs', 1),
-    port: integer('port', 0) ?? DEFAULT_PORT,
+    port: integer('port', 0, 65_535) ?? DEFAULT_PORT,
   }
 }
 
@@ -103,7 +101,15 @@ const indent = (text: string) => text.trimEnd().replace(/^/gm, '    ')
 async function run(options: Options, command: [string, ...string[]]): Promise<number> {
   const { json, verbose, max } = options
   const abort = new AbortController()
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => abort.abort())
+  let stopCode = 2
+  for (const signal of STOP_SIGNALS) {
+    process.once(signal, () => {
+      stopCode = 128 + constants.signals[signal]
+      abort.abort()
+    })
+  }
+  // Whoever was reading has gone, as in `hangup ... | head`.
+  process.stdout.on('error', () => abort.abort())
 
   if (!json) console.log(`\n  ${styleText('bold', 'hangup')}  ${command.join(' ')}\n`)
   const live = json ? undefined : startLiveRows(process.stdout, max)
@@ -114,12 +120,15 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
     onStart: live?.start,
     onBroken: live?.start,
     onResult(result) {
-      if (abort.signal.aborted) return
       const output = verbose && result.output ? `\n${indent(result.output)}` : ''
       live?.end(result.fault, formatResult(result) + output)
     },
-  }).finally(live?.stop)
-  if (abort.signal.aborted) return 130
+  })
+    .catch((error: unknown) => {
+      if (!abort.signal.aborted) throw error
+    })
+    .finally(live?.stop)
+  if (!results) return stopCode
 
   const healthy = results[0]!
   const couldTest = healthy.outcome === 'ok' && healthy.exitCode === 0
@@ -127,12 +136,17 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
     console.log(JSON.stringify(results, null, 2))
   } else if (couldTest) {
     console.log(`\n${formatSummary(results, max)}\n`)
+    if (results.some((result) => result.outcome === 'stuck')) {
+      console.log(`  How to fix it: ${HOW_TO_FIX}\n`)
+    }
   } else {
     const reason = healthy.killed
-      ? `did not finish in ${formatDuration(options.wait)}. Give it longer with --wait`
-      : healthy.exitCode !== 0
-        ? `failed with exit code ${healthy.exitCode}`
-        : `never called ${options.method ?? 'tools/call'} on $HANGUP_URL`
+      ? `did not finish in ${formatDuration(healthy.ms)}. Give it longer with --wait`
+      : healthy.signal
+        ? `was ended by ${healthy.signal}`
+        : healthy.exitCode !== 0
+          ? `failed with exit code ${healthy.exitCode}`
+          : `never called ${options.method ?? 'tools/call'} on $HANGUP_URL. Your agent has to connect to that address`
     console.error(`\n  Nothing was broken and your command ${reason}.`)
     if (!verbose && healthy.output) console.error(`\n${indent(healthy.output)}`)
     console.error()
@@ -143,7 +157,7 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
 }
 
 async function serve(options: Options): Promise<void> {
-  const fault = options.faults?.[0] ?? 'end'
+  const fault = options.faults?.[0] ?? 'silent'
   const log = (text: string) =>
     console.log(`  ${styleText('dim', new Date().toLocaleTimeString('en-GB'))}  ${text}`)
 
@@ -158,10 +172,16 @@ async function serve(options: Options): Promise<void> {
       }
       if (event.type === 'gave-up') log(`your agent gave up after ${formatDuration(event.ms)}`)
     },
+  }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EADDRINUSE') throw error
+    throw new Error(`Port ${options.port} is in use. Choose another one with --port.`)
   })
   console.log(`\n  ${styleText('bold', 'hangup')}  ${server.url}`)
   console.log(`  ${styleText('dim', `${fault}: ${faults[fault].summary}`)}\n`)
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  if (!faults[fault].holds) {
+    console.log('  This fault closes the connection, so watch your app to see when it notices.\n')
+  }
+  for (const signal of STOP_SIGNALS) {
     process.once(signal, () => void server.close().then(() => process.exit(0)))
   }
 }
@@ -186,6 +206,10 @@ async function main(argv: string[]): Promise<number | undefined> {
     )
   }
   if (subcommand === 'serve') {
+    if (program !== undefined)
+      throw new UsageError('serve does not run a command. Start it yourself.')
+    if (options.faults && options.faults.length > 1)
+      throw new UsageError('serve takes one --fault.')
     await serve(options)
     return undefined
   }

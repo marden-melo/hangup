@@ -3,7 +3,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { AddressInfo } from 'node:net'
-import { faults } from './faults.ts'
+import { faults, toFaultName } from './faults.ts'
 import type { FaultName } from './faults.ts'
 import { answer, isRequest, readMessages } from './mcp.ts'
 import type { Message } from './mcp.ts'
@@ -13,8 +13,11 @@ export type HangupEvent =
   | { type: 'answered'; id: Message['id']; method: string }
   /** A matching call was broken. `call` counts them, starting at 1. */
   | { type: 'broken'; id: Message['id']; method: string; call: number }
-  /** The client stopped waiting for a broken call, `ms` after it was broken. */
-  | { type: 'gave-up'; id: Message['id']; ms: number }
+  /**
+   * The client stopped waiting for a broken call, `ms` after it was broken. It either
+   * cancelled the call or closed a connection that the fault keeps open.
+   */
+  | { type: 'gave-up'; id: Message['id']; ms: number; cancelled: boolean }
 
 export interface HangupOptions {
   /** How to break the calls. Without it every call is answered. */
@@ -38,41 +41,51 @@ export interface Hangup {
   close: () => Promise<void>
 }
 
+interface BrokenCall {
+  id: Message['id']
+  /** Every client counts its calls from the start, so the id alone is not enough. */
+  session: unknown
+  at: number
+}
+
 const LOCAL_HOST = /^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost)(?::\d+)?$/
 
 /** Starts an MCP server, or a proxy in front of yours, that breaks calls on purpose. */
 export async function startHangup(options: HangupOptions = {}): Promise<Hangup> {
   const { method = 'tools/call', times = Infinity, onEvent } = options
   const target = options.target === undefined ? undefined : new URL(options.target)
-  let fault = options.fault
+  let fault = options.fault && toFaultName(options.fault)
   let calls = 0
-  const broken = new Map<Message['id'], number>()
+  const waiting = new Set<BrokenCall>()
 
-  function giveUp(id: Message['id']): void {
-    const at = broken.get(id)
-    if (at === undefined) return
-    broken.delete(id)
-    onEvent?.({ type: 'gave-up', id, ms: performance.now() - at })
+  function giveUp(call: BrokenCall | undefined, cancelled: boolean): void {
+    if (!call || !waiting.delete(call)) return
+    onEvent?.({ type: 'gave-up', id: call.id, ms: performance.now() - call.at, cancelled })
   }
 
   function handle(req: IncomingMessage, res: ServerResponse, body: Buffer): void {
     const messages = req.method === 'POST' ? readMessages(body.toString()) : []
+    const session = req.headers['mcp-session-id']
 
     for (const message of messages ?? []) {
       if (message.method === 'notifications/cancelled') {
-        giveUp(message.params?.requestId as Message['id'])
+        const id = message.params?.requestId
+        const call = [...waiting].find((call) => call.id === id && call.session === session)
+        giveUp(call, true)
       }
     }
 
     const call = messages?.find((message) => isRequest(message) && message.method === method)
     if (call) {
       if (fault && calls < times) {
-        broken.set(call.id, performance.now())
+        const brokenCall = { id: call.id, session, at: performance.now() }
+        waiting.add(brokenCall)
         onEvent?.({ type: 'broken', id: call.id, method, call: ++calls })
+        allowWebApp(req, res)
         faults[fault].apply(res, call.id)
         if (faults[fault].holds) {
           res.on('close', () => {
-            if (server.listening) giveUp(call.id)
+            if (server.listening) giveUp(brokenCall, false)
           })
         }
         return
@@ -80,8 +93,12 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
       onEvent?.({ type: 'answered', id: call.id, method })
     }
 
-    if (target) forward(req, res, body, target)
-    else if (messages) respond(req, res, messages)
+    if (target) {
+      forward(req, res, body, target)
+      return
+    }
+    allowWebApp(req, res)
+    if (messages) respond(req, res, messages)
     else sendJson(res, 400, { error: 'The body is not JSON-RPC.' })
   }
 
@@ -105,7 +122,7 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
   return {
     url: `http://127.0.0.1:${port}${target?.pathname ?? '/mcp'}${target?.search ?? ''}`,
     setFault(next) {
-      fault = next
+      fault = next && toFaultName(next)
     },
     async close() {
       if (!server.listening) return
@@ -122,7 +139,25 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
+/** Lets a web app that runs on this machine read what Hangup itself answers. */
+function allowWebApp(req: IncomingMessage, res: ServerResponse): void {
+  const { origin } = req.headers
+  if (origin === undefined) return
+  res.setHeader('access-control-allow-origin', origin)
+  res.setHeader('access-control-allow-credentials', 'true')
+  res.setHeader('vary', 'origin')
+}
+
 function respond(req: IncomingMessage, res: ServerResponse, messages: Message[]): void {
+  if (req.method === 'OPTIONS') {
+    res.setHeader('access-control-allow-methods', 'POST')
+    res.setHeader(
+      'access-control-allow-headers',
+      req.headers['access-control-request-headers'] ?? 'content-type',
+    )
+    res.writeHead(204).end()
+    return
+  }
   if (req.method !== 'POST') {
     res.writeHead(405, { allow: 'POST' }).end()
     return
@@ -136,7 +171,11 @@ function forward(req: IncomingMessage, res: ServerResponse, body: Buffer, target
   const send = target.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = { ...req.headers, host: target.host }
   const upstream = send(target, { method: req.method, path: req.url, headers }, (answered) => {
+    const { location } = answered.headers
+    if (location) answered.headers.location = throughHangup(location, target)
     res.writeHead(answered.statusCode ?? 502, answered.headers)
+    // A stream may stay quiet for a long time, and the client is waiting to know that it is open.
+    res.flushHeaders()
     answered.pipe(res)
     answered.on('error', () => res.destroy())
   })
@@ -146,4 +185,10 @@ function forward(req: IncomingMessage, res: ServerResponse, body: Buffer, target
   })
   res.on('close', () => upstream.destroy())
   upstream.end(body)
+}
+
+/** A redirect to the target itself has to come back through Hangup. */
+function throughHangup(location: string, target: URL): string {
+  const url = URL.parse(location)
+  return url?.origin === target.origin ? url.pathname + url.search + url.hash : location
 }

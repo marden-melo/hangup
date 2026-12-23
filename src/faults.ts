@@ -77,6 +77,7 @@ export const faults: Record<FaultName, Fault> = all
 
 export const faultNames = Object.keys(faults) as FaultName[]
 
-export function isFaultName(name: string): name is FaultName {
-  return Object.hasOwn(faults, name)
+export function toFaultName(name: string): FaultName {
+  if (Object.hasOwn(faults, name)) return name as FaultName
+  throw new Error(`There is no fault "${name}". Choose from ${faultNames.join(', ')}.`)
 }

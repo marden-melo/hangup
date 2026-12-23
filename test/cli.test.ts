@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { fileURLToPath } from 'node:url'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { formatDuration, parseDuration } from '../src/format.ts'
 import { faultNames } from '../src/index.ts'
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
 const agent = fileURLToPath(new URL('./agent.ts', import.meta.url))
-const env = { ...process.env, NO_COLOR: '1', FORCE_COLOR: undefined, GIVE_UP_MS: '3000' }
+const env = { ...process.env, NO_COLOR: '1', FORCE_COLOR: undefined }
 
 const hangup = (args: string[], extra = {}) => {
   const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], {
@@ -20,22 +25,40 @@ const hangup = (args: string[], extra = {}) => {
 
 test('prints a table and fails when the agent was stuck', () => {
   const args = ['-f', 'stall', '--max', '300ms', '--', process.execPath, agent]
-  const { status, stdout } = hangup(args)
+  const { status, stdout } = hangup(args, { GIVE_UP_MS: '3000' })
   assert.equal(status, 1)
   assert.match(stdout, /^ {2}healthy {3}ok +[\d.]+ m?s {3}nothing broken$/m)
   assert.match(stdout, /^ {2}stall {5}STUCK +[\d.]+ m?s {3}server never responds$/m)
   assert.match(stdout, /Stuck for more than 300 ms in 1 of 1 fault\./)
+  assert.match(stdout, /How to fix it: https:/)
 })
 
 test('passes when the agent was never stuck', () => {
-  const { status, stdout } = hangup(['-f', 'http-500', '--', process.execPath, agent])
+  const { status, stdout } = hangup([
+    '-f',
+    'http-500',
+    '--max',
+    '60s',
+    '--',
+    process.execPath,
+    agent,
+  ])
   assert.equal(status, 0)
   assert.match(stdout, /^ {2}http-500 {2}ok +[\d.]+ m?s {3}server fails with a 500$/m)
-  assert.match(stdout, /Never stuck for more than 10\.0 s\./)
+  assert.match(stdout, /Never stuck for more than 60\.0 s\.\n\n$/)
 })
 
 test('prints JSON', () => {
-  const { status, stdout } = hangup(['--json', '-f', 'http-500', '--', process.execPath, agent])
+  const { status, stdout } = hangup([
+    '--json',
+    '--max',
+    '60s',
+    '-f',
+    'http-500',
+    '--',
+    process.execPath,
+    agent,
+  ])
   assert.equal(status, 0)
   assert.deepEqual(
     JSON.parse(stdout).map(({ fault, outcome }: { fault: string; outcome: string }) => [
@@ -68,7 +91,10 @@ test('shows how the command ended when the call broke', () => {
 test('explains why it could not test', () => {
   const missed = hangup(['--', process.execPath, agent], { CALLS: '0' })
   assert.equal(missed.status, 2)
-  assert.match(missed.stderr, /your command never called tools\/call on \$HANGUP_URL/)
+  assert.match(
+    missed.stderr,
+    /your command never called tools\/call on \$HANGUP_URL\. Your agent has to/,
+  )
 
   const failed = hangup(['--', process.execPath, '-e', 'console.error("no key"); process.exit(4)'])
   assert.equal(failed.status, 2)
@@ -83,6 +109,9 @@ test('explains wrong options', () => {
     [['--times', '0', '--', 'x'], /--times must be a whole number, at least 1/],
     [['-t', 'localhost:3000', '--', 'x'], /--target must be an http or https address/],
     [['node', 'agent.js'], /Put your command after "--", as in: hangup -- node agent\.js/],
+    [['serve', '--port', '70000'], /--port must be a whole number from 0 to 65535/],
+    [['serve', '-f', 'end', '-f', 'cut'], /serve takes one --fault/],
+    [['serve', '--', 'x'], /serve does not run a command/],
     [['--nope'], /Unknown option/],
     [['--', 'hangup-no-such-command'], /There is no command/],
   ] as const) {
@@ -108,13 +137,53 @@ test('serve breaks the calls of an agent it did not start', async (t) => {
   while (!/http:\S+/.test(output)) await once(serve.stdout, 'data')
 
   const HANGUP_URL = /http:\S+/.exec(output)![0]
-  await once(spawn(process.execPath, [agent], { env: { ...env, HANGUP_URL } }), 'exit')
+  await once(
+    spawn(process.execPath, [agent], { env: { ...env, HANGUP_URL, GIVE_UP_MS: '3000' } }),
+    'exit',
+  )
   while (!output.includes('gave up')) await once(serve.stdout, 'data')
   assert.match(output, /tools\/call broken\n.*your agent gave up after \d/)
 
+  const port = /:(\d+)\/mcp/.exec(HANGUP_URL)![1]!
+  const second = hangup(['serve', '--port', port])
+  assert.equal(second.status, 2)
+  assert.match(second.stderr, new RegExp(`Port ${port} is in use`))
+
   serve.kill('SIGTERM')
-  assert.deepEqual(await once(serve, 'exit'), [0, null])
+  const [code] = await once(serve, 'exit')
+  // Windows has no signals, and ends the process at once.
+  if (process.platform !== 'win32') assert.equal(code, 0)
 })
+
+for (const [how, stop] of [
+  ['the terminal is closed', (child: ChildProcess) => child.kill('SIGHUP')],
+  ['Ctrl+C is pressed', (child: ChildProcess) => child.kill('SIGINT')],
+  ['nobody reads its output', (child: ChildProcess) => child.stdout?.destroy()],
+] as const) {
+  test(`leaves nothing running when ${how}`, { skip: process.platform === 'win32' }, async () => {
+    const script = `
+      console.error(process.pid)
+      const call = () => fetch(process.env.HANGUP_URL, { method: 'POST', body: JSON.stringify({ id: 1, method: 'tools/call' }) })
+      call().then((r) => r.text()).then((t) => t.includes('result') ? 0 : setInterval(() => {}, 1000))
+      require('node:fs').appendFileSync(process.argv[1], process.pid + '\\n')`
+    const directory = mkdtempSync(join(tmpdir(), 'hangup-'))
+    const list = join(directory, 'pids')
+    const command = [process.execPath, '-e', script, list]
+    const faults = ['-f', 'http-500', '-f', 'end']
+    const child = spawn(process.execPath, [cli, ...faults, '--', ...command], { env })
+    child.stdout.resume()
+    const pids = () => (existsSync(list) ? readFileSync(list, 'utf8').trim().split('\n') : [])
+    while (pids().length < 3) await sleep(20)
+    stop(child)
+    // It only finds out that nobody reads when it has something to print.
+    if (how === 'nobody reads its output') process.kill(Number(pids()[1]))
+    await once(child, 'exit')
+    for (const pid of pids()) {
+      assert.throws(() => process.kill(Number(pid), 0), { code: 'ESRCH' }, `${pid} is running`)
+    }
+    rmSync(directory, { recursive: true })
+  })
+}
 
 test('durations', () => {
   assert.deepEqual(['500ms', '10s', '1.5m', '3', 'x', '-1s'].map(parseDuration), [

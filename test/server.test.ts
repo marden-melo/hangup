@@ -137,6 +137,55 @@ test('reports when the client cancels a broken call', async (t) => {
   )
 })
 
+test('tells apart the calls of clients that use the same id', async (t) => {
+  const { url, events } = await start(t, { fault: 'stall' })
+  const headers = (session: string) => ({
+    'content-type': 'application/json',
+    'mcp-session-id': session,
+  })
+  const calls = ['a', 'b'].map((session) =>
+    post(url, call, { headers: headers(session), signal: AbortSignal.timeout(1500) }).catch(
+      () => 'timed out',
+    ),
+  )
+  while (events.length < 2) await sleep(10)
+  const cancel = { method: 'notifications/cancelled', params: { requestId: 7 } }
+  await post(url, cancel, { headers: headers('b') })
+  await post(url, cancel, { headers: headers('c') })
+  await Promise.all(calls)
+  await sleep(50)
+  assert.deepEqual(
+    events.map((event) => event.type === 'gave-up' && event.cancelled),
+    [false, false, true, false],
+  )
+  assert.equal(events.filter((event) => event.type === 'gave-up').length, 2)
+})
+
+test('fails when there is no such fault', async (t) => {
+  await assert.rejects(startHangup({ fault: 'Silent' as FaultName }), /There is no fault "Silent"/)
+  const { setFault } = await start(t)
+  assert.throws(() => setFault('Silent' as FaultName), /There is no fault "Silent"/)
+})
+
+test('answers web apps that run on this machine', async (t) => {
+  const origin = 'http://localhost:3000'
+  const { url } = await start(t, { fault: 'http-500' })
+  const asked = await fetch(url, {
+    method: 'OPTIONS',
+    headers: { origin, 'access-control-request-headers': 'content-type,mcp-protocol-version' },
+  })
+  assert.equal(asked.status, 204)
+  assert.equal(
+    asked.headers.get('access-control-allow-headers'),
+    'content-type,mcp-protocol-version',
+  )
+  for (const method of ['tools/list', 'tools/call']) {
+    const response = await post(url, { ...call, method }, { headers: { origin } })
+    assert.equal(response.headers.get('access-control-allow-origin'), origin, method)
+  }
+  assert.equal((await post(url, call)).headers.get('access-control-allow-origin'), null)
+})
+
 test('setFault changes the next calls', async (t) => {
   const { url, setFault, events } = await start(t, { fault: 'http-500' })
   assert.equal((await post(url, call)).status, 500)
@@ -217,6 +266,43 @@ test('sends other paths to the same path of the target', async (t) => {
   const { url } = await start(t, { target: `http://127.0.0.1:${port}/mcp` })
   const discovery = new URL('/.well-known/oauth-protected-resource/mcp', url)
   assert.equal(await (await fetch(discovery)).text(), `GET ${discovery.pathname}`)
+})
+
+test('brings redirects of the target back through itself', async (t) => {
+  const upstream = createServer((req, res) => {
+    const { host } = req.headers
+    if (req.url === '/mcp/?a=1') res.end(req.headers.authorization)
+    else if (req.url === '/away') res.writeHead(307, { location: 'https://example.com/mcp' }).end()
+    else res.writeHead(307, { location: `http://${host}/mcp/?a=1` }).end()
+  }).listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  t.after(() => upstream.close())
+  const { port } = upstream.address() as AddressInfo
+
+  const { url } = await start(t, { target: `http://127.0.0.1:${port}/mcp` })
+  // fetch would drop this header if the redirect left the origin.
+  const response = await post(url, call, { headers: { authorization: 'Bearer x' } })
+  assert.equal(response.url, `${url}/?a=1`)
+  assert.equal(await response.text(), 'Bearer x')
+  const away = await fetch(new URL('/away', url), { redirect: 'manual' })
+  assert.equal(away.headers.get('location'), 'https://example.com/mcp')
+})
+
+test('opens the stream of the target before its first event', async (t) => {
+  const upstream = createServer((_, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' }).flushHeaders()
+  }).listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  t.after(() => {
+    upstream.close()
+    upstream.closeAllConnections()
+  })
+  const { port } = upstream.address() as AddressInfo
+
+  const { url } = await start(t, { target: `http://127.0.0.1:${port}/mcp` })
+  const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
+  assert.equal(response.status, 200)
+  await response.body?.cancel()
 })
 
 test('can be closed twice', async () => {

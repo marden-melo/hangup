@@ -48,8 +48,8 @@ A good fault is something that happens to real servers. Say where you saw it in 
 ## Measure another client
 
 1. Add a small program to `examples` that connects to `HANGUP_URL`, calls the `echo` tool once and exits.
-2. Run `node src/cli.ts --wait 75s -- <your program>`.
-3. Paste the result in the pull request with the versions you used, and add a column to the table in both READMEs.
+2. Run `node src/cli.ts --wait 6m -- <your program>`. It takes a little over six minutes when the client never gives up.
+3. Paste the result in the pull request with the versions you used, and add a column to the table in both READMEs. Add your program to `.github/workflows/clients.yml` too, so that anyone can repeat it.
 
 Keep the client's default options. The point is to show what people get without changing anything.
 

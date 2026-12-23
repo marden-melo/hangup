@@ -29,7 +29,7 @@ Then put the command that runs it after `--`:
 npx hangup -- node agent.js
 ```
 
-Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends.
+Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends. What your command usually does after the call, such as asking the model for the next step, is not counted. If it fails and skips that work, all of the time counts.
 
 It comes with a small MCP server that has one tool, `echo`. To test with your own tools, put Hangup in front of your server. It passes everything along except the calls it breaks, and those never reach your server:
 
@@ -54,39 +54,61 @@ Your command has to make at least one tool call and then exit. It works with any
 
 ## How popular clients do
 
-Time until each client gave up, with default options:
+How long each client stayed stuck, with default options:
 
-| Fault      | [Official SDK v1][v1] | [Official SDK v2][v2] |  [AI SDK][ai] |
-| ---------- | --------------------: | --------------------: | ------------: |
-| `end`      |              **60 s** |              **60 s** |         0.1 s |
-| `cut`      |              **60 s** |              **60 s** |         0.2 s |
-| `silent`   |              **60 s** |              **60 s** | **over 75 s** |
-| `stall`    |              **60 s** |              **60 s** | **over 75 s** |
-| `reset`    |                 0.1 s |                 0.1 s |         0.1 s |
-| `http-500` |                 0.1 s |                 0.1 s |         0.2 s |
-| `bad-json` |                 0.1 s |                 0.1 s |         0.1 s |
-| `wrong-id` |              **60 s** |              **60 s** |         0.1 s |
+| Fault      | [TypeScript SDK v1][v1] | [TypeScript SDK v2][v2] | [AI SDK][ai] | [Python SDK][py] |  [FastMCP][fm] |
+| ---------- | ----------------------: | ----------------------: | -----------: | ---------------: | -------------: |
+| `end`      |                **60 s** |                **60 s** |    under 1 s |        under 1 s |      under 1 s |
+| `cut`      |                **60 s** |                **60 s** |    under 1 s |        under 1 s |      under 1 s |
+| `silent`   |                **60 s** |                **60 s** |    **5 min** |        **5 min** | **over 6 min** |
+| `stall`    |                **60 s** |                **60 s** |    **5 min** |        **5 min** | **over 6 min** |
+| `reset`    |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
+| `http-500` |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
+| `bad-json` |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
+| `wrong-id` |                **60 s** |                **60 s** |    under 1 s |   **over 6 min** | **over 6 min** |
 
-Measured on December 22, 2026 with `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0 and `@ai-sdk/mcp` 2.0.121 on Node.js 24. The AI SDK was still waiting when the test stopped it at 75 seconds. Run it yourself with the files in [examples](https://github.com/marden-melo/hangup/tree/main/examples).
+Measured on December 23, 2026 with `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 and `fastmcp` 4.2.11, on Node.js 24 and Python 3.15. "Over 6 min" means that the client was still waiting when the test stopped it. The programs are in [examples](https://github.com/marden-melo/hangup/tree/main/examples), and the [Clients workflow](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) runs them all again.
 
 [v1]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v1.js
 [v2]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v2.js
 [ai]: https://github.com/marden-melo/hangup/blob/main/examples/ai-sdk.js
+[py]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-python.py
+[fm]: https://github.com/marden-melo/hangup/blob/main/examples/fastmcp-client.py
+
+<a id="fix"></a>
 
 ## My agent got stuck. Now what?
 
-Give each tool call a limit that fits the tool. With these limits, all three clients let go after 5 seconds at most, in every fault.
+Give each tool call a limit that fits the tool. With these, all five clients let go after about 5 seconds at most, in every fault.
 
 ```js
-// Official SDK v1
+// TypeScript SDK v1
 await client.callTool(params, undefined, { timeout: 5000 })
 
-// Official SDK v2
+// TypeScript SDK v2
 await client.callTool(params, { timeout: 5000 })
 
 // AI SDK
 await generateText({ model, tools, prompt, timeout: { toolMs: 5000 } })
 ```
+
+```python
+# Python SDK
+await client.call_tool("search", {"query": "mcp"}, read_timeout_seconds=5)
+
+# FastMCP
+await client.call_tool("search", {"query": "mcp"}, timeout=5)
+```
+
+## Does it recover?
+
+Letting go is half of it. With `--times 1` only the first call breaks and the next ones are answered, as when a server restarts:
+
+```sh
+npx hangup --times 1 -- node agent.js
+```
+
+An agent that tries again ends as usual. One that crashes shows its exit code next to the fault.
 
 ## Keep it fixed
 
@@ -103,10 +125,10 @@ It exits with 2 when it could not test, for example because your command never c
 For an editor, a chat app or anything else that keeps running:
 
 ```sh
-npx hangup serve --fault end --target http://localhost:3000/mcp
+npx hangup serve --fault silent --target http://localhost:3000/mcp
 ```
 
-Add the address it prints to the app and use it as usual. Hangup tells you when a call breaks and when the app gives up on it.
+Add the address it prints to the app and use it as usual. Hangup tells you when a call breaks and when the app gives up on it. With faults that close the connection, such as `end`, it only knows that if the app cancels the call, so watch the app too.
 
 ## Options
 
@@ -115,6 +137,7 @@ Add the address it prints to the app and use it as usual. Hangup tells you when 
 | `--fault <name>`  | all of them  | Only this fault. Can be repeated                         |
 | `--target <url>`  |              | Break the calls to your own MCP server                   |
 | `--method <name>` | `tools/call` | The call to break, such as `initialize` or `tools/list`  |
+| `--times <n>`     | all of them  | Break only the first calls and answer the next ones      |
 | `--max <time>`    | `10s`        | Longer than this is stuck                                |
 | `--wait <time>`   | `70s`        | Stop measuring after this                                |
 | `--jobs <n>`      | all of them  | Commands at the same time. Use 1 if yours cannot overlap |
@@ -146,7 +169,13 @@ await hangup.close()
 
 A new fault is a few lines in one file, and measuring another client is a single example. [CONTRIBUTING.md](https://github.com/marden-melo/hangup/blob/main/CONTRIBUTING.md) shows how, and the [good first issues](https://github.com/marden-melo/hangup/labels/good%20first%20issue) are ready to be picked up.
 
+## Support
+
+Hangup is free and will stay free. If it saved you some time, you can [support it with any amount](https://link.mercadopago.com.br/hangup) (in Brazilian reais, through Mercado Pago), or give it a star so that more people find it.
+
 ## About the phone booth
+
+<img src="https://raw.githubusercontent.com/marden-melo/hangup/main/assets/logo.svg" alt="" width="96" align="right">
 
 It is an orelhão, "big ear", the public phone that the architect Chu Ming Silveira designed for Brazilian streets in 1971. You knew right away when the line dropped.
 
