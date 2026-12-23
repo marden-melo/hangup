@@ -1,0 +1,24 @@
+name: New fault
+description: A way that MCP connections fail and Hangup does not cover
+labels: [new fault]
+body:
+  - type: textarea
+    id: failure
+    attributes:
+      label: What does the client see?
+      description: For example, the stream stays open and only sends keep-alive comments
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where did you see it?
+      description: The server, proxy or host that does this, or a link to a report
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Do you want to write it?
+      options:
+        - label: Yes, assign it to me

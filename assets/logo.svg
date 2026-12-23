@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Hangup">
+  <path fill="#F26A1B" d="M46 184c-8-15-12-31-12-49C34 57 73 8 128 8s94 49 94 127c0 18-4 34-12 49h-23c7-13 11-27 11-42 0-44-28-70-70-70s-70 26-70 70c0 15 4 29 11 42Z"/>
+  <g transform="rotate(10 139 70)">
+    <path fill="none" stroke="#F26A1B" stroke-width="10" stroke-linecap="round" d="M139 68c0 8-14 6-14 14s28 6 28 14-14 6-14 15"/>
+    <path fill="#F26A1B" d="M125 112h32c7 0 11 4 11 11v14c0 6-3 10-9 11l-8 2c-5 1-8 4-8 9v28c0 5 3 8 8 9l8 2c6 1 9 5 9 11v14c0 7-4 11-11 11h-32c-8 0-13-6-14-14-4-25-4-69 0-94 1-8 6-14 14-14Z"/>
+  </g>
+</svg>

@@ -1,0 +1,26 @@
+name: Something is wrong
+description: Hangup crashed, measured wrong or behaved in a way you did not expect
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the command you ran and what it printed. Adding --verbose helps.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Hangup, Node.js and your system
+      placeholder: hangup 0.1.0, Node.js 24, macOS
+    validations:
+      required: true

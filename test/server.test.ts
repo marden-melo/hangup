@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { startHangup } from '../src/index.ts'
+import type { FaultName, HangupEvent, HangupOptions } from '../src/index.ts'
+
+async function start(t: TestContext, options: HangupOptions = {}) {
+  const events: HangupEvent[] = []
+  const server = await startHangup({ ...options, onEvent: (event) => events.push(event) })
+  t.after(() => server.close())
+  return { ...server, events }
+}
+
+function post(url: string, body: object, init: RequestInit = {}) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', ...body }),
+    ...init,
+  })
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const json = async (response: Response): Promise<any> => response.json()
+
+const call = { id: 7, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } }
+
+test('answers every call when there is no fault', async (t) => {
+  const { url, events } = await start(t)
+
+  const hello = await post(url, {
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18' },
+  })
+  assert.equal((await json(hello)).result.protocolVersion, '2025-06-18')
+  assert.equal((await post(url, { method: 'notifications/initialized' })).status, 202)
+  assert.deepEqual((await json(await post(url, call))).result, {
+    content: [{ type: 'text', text: 'hi' }],
+  })
+  assert.equal((await json(await post(url, { id: 2, method: 'nope' }))).error.code, -32601)
+  assert.equal((await fetch(url)).status, 405)
+  assert.deepEqual(events, [{ type: 'answered', id: 7, method: 'tools/call' }])
+})
+
+test('offers a version it knows when the client asks for another', async (t) => {
+  const { url } = await start(t)
+  const hello = await post(url, {
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '1999-01-01' },
+  })
+  assert.equal((await json(hello)).result.protocolVersion, '2025-11-25')
+})
+
+test('only breaks the chosen method', async (t) => {
+  const { url, events } = await start(t, { fault: 'http-500', method: 'tools/list' })
+  assert.equal((await post(url, call)).status, 200)
+  assert.equal((await post(url, { id: 8, method: 'tools/list' })).status, 500)
+  assert.deepEqual(events, [{ type: 'broken', id: 8, method: 'tools/list', call: 1 }])
+})
+
+const outcomes: Record<
+  Exclude<FaultName, 'silent' | 'stall'>,
+  (url: string) => Promise<unknown>
+> = {
+  async end(url) {
+    const response = await post(url, call)
+    assert.equal(response.headers.get('content-type'), 'text/event-stream')
+    assert.equal(await response.text(), ': hangup\n\n')
+  },
+  async cut(url) {
+    const response = await post(url, call)
+    assert.equal(response.status, 200)
+    await assert.rejects(response.text())
+  },
+  reset: (url) => assert.rejects(post(url, call)),
+  async 'http-500'(url) {
+    assert.equal((await post(url, call)).status, 500)
+  },
+  async 'bad-json'(url) {
+    await assert.rejects((await post(url, call)).json(), SyntaxError)
+  },
+  async 'wrong-id'(url) {
+    assert.equal((await json(await post(url, call))).id, 'hangup')
+  },
+}
+
+for (const [fault, check] of Object.entries(outcomes)) {
+  test(`${fault} breaks the call`, async (t) => {
+    const { url, events } = await start(t, { fault: fault as FaultName })
+    await check(url)
+    await sleep(20)
+    assert.deepEqual(events, [{ type: 'broken', id: 7, method: 'tools/call', call: 1 }])
+  })
+}
+
+test('silent opens the stream and stall does not answer at all', async (t) => {
+  for (const [fault, answers] of [
+    ['silent', true],
+    ['stall', false],
+  ] as const) {
+    const { url } = await start(t, { fault })
+    const response = await post(url, call, { signal: AbortSignal.timeout(150) }).catch(
+      () => undefined,
+    )
+    assert.equal(response?.status === 200, answers, fault)
+    if (response) await assert.rejects(response.text())
+  }
+})
+
+test('reports when the client closes the connection of a broken call', async (t) => {
+  const { url, events } = await start(t, { fault: 'stall' })
+  await assert.rejects(post(url, call, { signal: AbortSignal.timeout(400) }))
+  await sleep(50)
+  const [broken, gaveUp] = events
+  assert.equal(broken?.type, 'broken')
+  assert.ok(
+    gaveUp?.type === 'gave-up' && gaveUp.ms >= 200 && gaveUp.ms < 2000,
+    JSON.stringify(gaveUp),
+  )
+})
+
+test('reports when the client cancels a broken call', async (t) => {
+  const { url, events } = await start(t, { fault: 'end' })
+  await (await post(url, call)).text()
+  const cancel = { method: 'notifications/cancelled', params: { requestId: 7 } }
+  assert.equal((await post(url, cancel)).status, 202)
+  await post(url, cancel)
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ['broken', 'gave-up'],
+  )
+})
+
+test('setFault changes the next calls', async (t) => {
+  const { url, setFault, events } = await start(t, { fault: 'http-500' })
+  assert.equal((await post(url, call)).status, 500)
+  setFault(undefined)
+  assert.equal((await post(url, call)).status, 200)
+  setFault('http-500')
+  assert.equal((await post(url, call)).status, 500)
+  assert.deepEqual(
+    events.map((event) => event.type === 'broken' && event.call),
+    [1, false, 2],
+  )
+})
+
+test('refuses other hosts and websites', async (t) => {
+  const { url, events } = await start(t)
+  for (const [headers, status] of [
+    [{ host: 'evil.example' }, 403],
+    [{ origin: 'https://evil.example' }, 403],
+    [{ origin: 'http://localhost.evil.example' }, 403],
+    [{ origin: 'null' }, 403],
+    [{ origin: 'http://localhost:3000' }, 200],
+  ] as const) {
+    const body = JSON.stringify({ jsonrpc: '2.0', ...call })
+    const [response] = await once(request(url, { method: 'POST', headers }).end(body), 'response')
+    assert.equal(response.statusCode, status, JSON.stringify(headers))
+    response.resume()
+  }
+  assert.equal(events.length, 1)
+})
+
+test('refuses a body that is not JSON-RPC', async (t) => {
+  const { url } = await start(t)
+  for (const body of ['nope', '3', '[null]']) {
+    assert.equal((await fetch(url, { method: 'POST', body })).status, 400, body)
+  }
+})
+
+test('sends everything else to the target', async (t) => {
+  const seen: { method?: string; url?: string; host?: string; auth?: string; body: string }[] = []
+  const upstream = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const { host, authorization: auth } = req.headers
+    seen.push({ method: req.method!, url: req.url!, host: host!, auth: auth!, body })
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 'abc' })
+    res.write('data: 1\n\n')
+    setTimeout(() => res.end('data: 2\n\n'), 20)
+  }).listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  t.after(() => upstream.close())
+  const host = `127.0.0.1:${(upstream.address() as AddressInfo).port}`
+
+  const { url } = await start(t, { target: `http://${host}/api/mcp?key=1`, fault: 'http-500' })
+  assert.match(url, /\/api\/mcp\?key=1$/)
+
+  const response = await post(
+    url,
+    { id: 1, method: 'tools/list' },
+    { headers: { authorization: 'Bearer x' } },
+  )
+  assert.equal(response.headers.get('mcp-session-id'), 'abc')
+  assert.equal(await response.text(), 'data: 1\n\ndata: 2\n\n')
+  assert.equal((await post(url, call)).status, 500)
+
+  const body = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+  assert.deepEqual(seen, [{ method: 'POST', url: '/api/mcp?key=1', host, auth: 'Bearer x', body }])
+})
+
+test('sends other paths to the same path of the target', async (t) => {
+  const upstream = createServer((req, res) => res.end(`${req.method} ${req.url}`)).listen(
+    0,
+    '127.0.0.1',
+  )
+  await once(upstream, 'listening')
+  t.after(() => upstream.close())
+  const { port } = upstream.address() as AddressInfo
+
+  const { url } = await start(t, { target: `http://127.0.0.1:${port}/mcp` })
+  const discovery = new URL('/.well-known/oauth-protected-resource/mcp', url)
+  assert.equal(await (await fetch(discovery)).text(), `GET ${discovery.pathname}`)
+})
+
+test('can be closed twice', async () => {
+  const { url, close } = await startHangup()
+  await close()
+  await close()
+  await assert.rejects(fetch(url))
+})
+
+test('says when the target cannot be reached', async (t) => {
+  const { url } = await start(t, { target: 'http://127.0.0.1:1/mcp' })
+  const response = await post(url, call)
+  assert.equal(response.status, 502)
+  assert.match((await json(response)).error, /^Could not reach http:\/\/127\.0\.0\.1:1/)
+})

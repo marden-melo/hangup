@@ -1,0 +1,217 @@
+import { spawn } from 'node:child_process'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { once } from 'node:events'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { faultNames } from './faults.ts'
+import type { FaultName } from './faults.ts'
+import { startHangup } from './server.ts'
+
+export interface RunOptions {
+  /** The program and its arguments. `{url}` becomes the address to connect to. */
+  command: readonly [string, ...string[]]
+  /** Default: every fault. */
+  faults?: readonly FaultName[] | undefined
+  /** The MCP method to break. Default: `tools/call`. */
+  method?: string | undefined
+  /** Break only this many calls and answer the next ones. Default: break them all. */
+  times?: number | undefined
+  /** Your MCP server. Without it a small built-in server answers. */
+  target?: string | URL | undefined
+  /** A command that a fault delays for longer than this, in ms, is stuck. Default: 10 s. */
+  max?: number | undefined
+  /** How long to keep measuring a stuck command, in ms, before killing it. Default: 70 s. */
+  wait?: number | undefined
+  /** How many commands run at the same time. Default: all of them. */
+  jobs?: number | undefined
+  onStart?: ((fault: FaultName | null) => void) | undefined
+  /** The first call was broken. `usual` is what the command takes from there when nothing is. */
+  onBroken?: ((fault: FaultName, usual: number) => void) | undefined
+  onResult?: ((result: Result) => void) | undefined
+  /** Aborting it kills the commands that are still running. */
+  signal?: AbortSignal | undefined
+}
+
+export interface Result {
+  /** Null for the first run, in which nothing is broken. */
+  fault: FaultName | null
+  /** `missed` means the command never made the call that had to be broken. */
+  outcome: 'ok' | 'stuck' | 'missed'
+  /**
+   * How long the fault delayed the command: the time from the first broken call to the end,
+   * minus the time the first run took from the same call. In the first run, the whole command.
+   */
+  ms: number
+  /** The command was still running when the wait was over, so the real delay is longer than `ms`. */
+  killed: boolean
+  /** How many times the command made the call. */
+  calls: number
+  exitCode: number | null
+  /** What the command printed. */
+  output: string
+}
+
+export const DEFAULT_MAX = 10_000
+export const DEFAULT_WAIT = 70_000
+const MAX_OUTPUT = 20_000
+
+/**
+ * Runs the command once with nothing broken and then once per fault.
+ * Stops after the first run if the command failed or never made the call.
+ */
+export async function runFaults(options: RunOptions): Promise<Result[]> {
+  const { signal, onResult, faults = faultNames } = options
+  const { result: healthy, usual } = await runOnce(options, null)
+  onResult?.(healthy)
+  if (healthy.outcome !== 'ok' || healthy.exitCode !== 0) return [healthy]
+
+  const queue = [...faults]
+  const results = new Map<FaultName, Result>()
+
+  async function work(): Promise<void> {
+    for (let fault = queue.shift(); fault && !signal?.aborted; fault = queue.shift()) {
+      const { result } = await runOnce(options, fault, usual)
+      results.set(fault, result)
+      onResult?.(result)
+    }
+  }
+  await Promise.all(Array.from({ length: options.jobs ?? faults.length }, work))
+
+  return [healthy, ...faults.flatMap((fault) => results.get(fault) ?? [])]
+}
+
+/**
+ * `usual` is what the command takes after the call when nothing is broken. An agent
+ * that carries on after an error, by asking its model for example, is not stuck.
+ */
+async function runOnce(
+  options: RunOptions,
+  fault: FaultName | null,
+  usual = 0,
+): Promise<{ result: Result; usual: number }> {
+  const { command, max = DEFAULT_MAX, wait = DEFAULT_WAIT, signal } = options
+  let calls = 0
+  let calledAt: number | undefined
+  let killed = false
+  let output = ''
+  let timer: NodeJS.Timeout | undefined
+  let child: ChildProcess | undefined
+
+  const kill = () => {
+    if (child) killTree(child)
+  }
+  const killAfter = (ms: number) => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      killed = true
+      kill()
+    }, ms)
+  }
+
+  const server = await startHangup({
+    fault: fault ?? undefined,
+    method: options.method,
+    times: options.times,
+    target: options.target,
+    onEvent(event) {
+      if (event.type === 'gave-up') return
+      calls++
+      if (calledAt !== undefined) return
+      calledAt = performance.now()
+      if (fault === null) return
+      killAfter(usual + wait)
+      options.onBroken?.(fault, usual)
+    },
+  })
+
+  try {
+    options.onStart?.(fault)
+    const startedAt = performance.now()
+    const [program, ...args] = command.map((part) => part.replaceAll('{url}', server.url))
+    child = await start(program!, args, { ...process.env, HANGUP_URL: server.url })
+    for (const stream of [child.stdout, child.stderr]) {
+      stream?.setEncoding('utf8').on('data', (text: string) => {
+        output = (output + text).slice(-MAX_OUTPUT)
+      })
+    }
+    killAfter(wait)
+    signal?.addEventListener('abort', kill)
+    if (signal?.aborted) kill()
+
+    const exitCode = await exited(child)
+    const endedAt = performance.now()
+    clearTimeout(timer)
+    // Whatever the command left behind would keep running forever.
+    kill()
+    // The last lines may still be on their way.
+    await Promise.race([closed(child), sleep(500, undefined, { ref: false })])
+
+    const afterCall = endedAt - (calledAt ?? startedAt)
+    const ms = fault === null ? endedAt - startedAt : Math.max(0, afterCall - usual)
+    const stuck = fault !== null && (killed || ms > max)
+    const outcome = calledAt === undefined ? 'missed' : stuck ? 'stuck' : 'ok'
+    return {
+      result: { fault, outcome, ms, killed, calls, exitCode, output },
+      usual: afterCall,
+    }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', kill)
+    await server.close()
+  }
+}
+
+async function start(program: string, args: string[], env: NodeJS.ProcessEnv) {
+  const windows = process.platform === 'win32'
+  const options: SpawnOptions = {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    // Its own process group, so that whatever it starts can be stopped with it.
+    detached: !windows,
+  }
+  try {
+    return await spawned(spawn(program, args, options))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    // On Windows, commands such as npx are scripts that only the shell can run.
+    if (windows && (await onWindowsPath(program))) {
+      const line = [program, ...args].map((part) => `"${part.replaceAll('"', '""')}"`).join(' ')
+      return spawned(spawn(line, { ...options, shell: true }))
+    }
+    throw new Error(`There is no command "${program}".`, { cause: error })
+  }
+}
+
+async function spawned(child: ChildProcess): Promise<ChildProcess> {
+  await once(child, 'spawn')
+  return child
+}
+
+async function onWindowsPath(program: string): Promise<boolean> {
+  const [code] = (await once(spawn('where', ['/q', program]), 'exit')) as [number | null]
+  return code === 0
+}
+
+function exited(child: ChildProcess): Promise<number | null> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(child.exitCode)
+  return new Promise((resolve) => child.on('exit', (code) => resolve(code)))
+}
+
+function closed(child: ChildProcess): Promise<void> {
+  const streams = [child.stdout, child.stderr]
+  if (streams.every((stream) => stream?.closed)) return Promise.resolve()
+  return new Promise((resolve) => child.on('close', () => resolve()))
+}
+
+/** Stops the command and everything it started, even if the command itself has ended. */
+function killTree(child: ChildProcess): void {
+  if (child.pid === undefined) return
+  if (process.platform === 'win32') {
+    if (child.exitCode === null) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'])
+    return
+  }
+  try {
+    process.kill(-child.pid, 'SIGKILL')
+  } catch {
+    // Nothing is left.
+  }
+}
