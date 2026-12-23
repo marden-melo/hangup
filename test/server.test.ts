@@ -256,10 +256,10 @@ test('sends everything else to the target', async (t) => {
 })
 
 test('sends other paths to the same path of the target', async (t) => {
-  const upstream = createServer((req, res) => res.end(`${req.method} ${req.url}`)).listen(
-    0,
-    '127.0.0.1',
-  )
+  const upstream = createServer((req, res) => {
+    res.setHeader('content-type', 'text/plain')
+    res.end(`${req.method} ${req.url}`)
+  }).listen(0, '127.0.0.1')
   await once(upstream, 'listening')
   t.after(() => upstream.close())
   const { port } = upstream.address() as AddressInfo
