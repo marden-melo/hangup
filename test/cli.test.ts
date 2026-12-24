@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -31,6 +31,16 @@ test('prints a table and fails when the agent was stuck', () => {
   assert.match(stdout, /^ {2}stall {5}STUCK +[\d.]+ m?s {3}server never responds$/m)
   assert.match(stdout, /Stuck for more than 300 ms in 1 of 1 fault\./)
   assert.match(stdout, /How to fix it: https:/)
+})
+
+test('runs the scripts of package.json', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'hangup-npm-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const scripts = { agent: `node "${agent}"` }
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ scripts }))
+  const command = ['npm', '--prefix', folder, 'run', 'agent']
+  const { status, stdout, stderr } = hangup(['-f', 'http-500', '--max', '60s', '--', ...command])
+  assert.equal(status, 0, stdout + stderr)
 })
 
 test('passes when the agent was never stuck', () => {
