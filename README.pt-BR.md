@@ -29,7 +29,7 @@ Em seguida, coloque depois de `--` o comando que roda o agente:
 npx hangup -- node agent.js
 ```
 
-O Hangup roda o comando uma vez sem quebrar nada e depois uma vez para cada falha, todas ao mesmo tempo. O relógio começa quando a chamada da ferramenta quebra e para quando o seu comando termina. O que ele costuma fazer depois da chamada, como perguntar ao modelo qual é o próximo passo, não entra na conta. Se ele falhar e pular essa parte, todo o tempo conta. Se ele terminar bem mas pular parte desse trabalho, nem sempre dá para saber o motivo, e a linha mostra por quanto tempo ele pode ter ficado travado.
+O Hangup roda o comando uma vez sem quebrar nada e depois uma vez para cada falha, todas ao mesmo tempo. O relógio começa quando a chamada da ferramenta quebra e para quando o seu comando termina. Um comando que só parece travado pelo tempo total roda de novo, sozinho, porque comandos que dividem um modelo ou um banco podem fazer uns aos outros esperar. O que ele costuma fazer depois da chamada, como perguntar ao modelo qual é o próximo passo, não entra na conta. Se ele falhar e pular essa parte, todo o tempo conta. Se ele terminar bem mas pular parte desse trabalho, nem sempre dá para saber o motivo, e a linha mostra por quanto tempo ele pode ter ficado travado, a não ser que ele tenha levado mais ou menos o tempo de sempre.
 
 Ele já vem com um pequeno servidor MCP que tem uma ferramenta, `echo`. Para testar com as suas ferramentas, coloque o Hangup na frente do seu servidor. Ele repassa tudo, menos as chamadas que quebra, e essas nunca chegam ao seu servidor:
 
@@ -108,7 +108,7 @@ Desistir é só metade. Com `--times 1`, apenas a primeira chamada quebra e as p
 npx hangup --times 1 -- node agent.js
 ```
 
-Um agente que tenta de novo termina normalmente. Um que quebra mostra o código de saída ao lado da falha.
+Um agente que tenta de novo termina normalmente. Um que quebra mostra o código de saída ao lado da falha e, com `--fail-on-crash`, faz o Hangup terminar com código 1 também. Assim um build pode conferir se o agente se recupera.
 
 ## Para não travar de novo
 
@@ -130,6 +130,18 @@ npx hangup serve --fault silent --target http://localhost:3000/mcp
 
 Cadastre no programa o endereço que aparecer e use normalmente. O Hangup avisa quando uma chamada quebra e quando o programa desiste dela. Nas falhas que fecham a conexão, como `end`, ele só sabe disso se o programa cancelar a chamada, então observe o programa também.
 
+## O seu agente roda em um contêiner
+
+Diga com `--host` como este computador se chama lá dentro e repasse o endereço:
+
+```sh
+npx hangup --host host.docker.internal -- docker run --rm -e HANGUP_URL meu-agente
+```
+
+No Linux, `host.docker.internal` precisa de `--add-host host.docker.internal:host-gateway` no `docker run`, e o Hangup tem que escutar onde o contêiner alcança, como em `--listen 172.17.0.1`, o endereço comum do Docker. Só use `--listen 0.0.0.0` em uma rede em que você confia: qualquer pessoa nela alcança o Hangup e, por ele, o seu `--target`.
+
+Quando o Hangup para um comando travado, ele para o `docker run`, e não o contêiner, que pode continuar rodando. Procure por ele com `docker ps`.
+
 ## Opções
 
 | Opção             | Padrão       |                                                           |
@@ -140,12 +152,15 @@ Cadastre no programa o endereço que aparecer e use normalmente. O Hangup avisa 
 | `--times <n>`     | todas        | Quebra só as primeiras chamadas e responde as próximas    |
 | `--max <tempo>`   | `10s`        | Acima disso, está travado                                 |
 | `--wait <tempo>`  | `70s`        | Para de medir depois disso. Nunca menos que `--max`       |
+| `--fail-on-crash` |              | Termina com 1 também se o comando falhar depois da quebra |
 | `--jobs <n>`      | todas        | Comandos ao mesmo tempo. Use 1 se o seu não puder repetir |
+| `--host <nome>`   |              | Outro nome deste computador, para um agente em contêiner  |
+| `--listen <ip>`   | `127.0.0.1`  | O endereço em que escuta                                  |
 | `--port <n>`      | `4870`       | Porta do `hangup serve`                                   |
 | `--json`          |              | Mostra o resultado em JSON                                |
 | `--verbose`       |              | Mostra o que o seu comando escreveu                       |
 
-Se o seu agente chama um modelo pago, cada execução custa o mesmo que rodar o agente uma vez: são nove no total, ou duas com um único `--fault`.
+Se o seu agente chama um modelo pago, cada execução custa o mesmo que rodar o agente uma vez: são nove no total, ou duas com um único `--fault`. Cada falha que precisa rodar de novo, sozinha, soma mais uma.
 
 ## Use nos seus testes
 

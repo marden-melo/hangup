@@ -46,7 +46,7 @@ export function formatResult(result: Result): string {
     : signal && !killed
       ? `, ${signal}`
       : upTo
-        ? `, skipped some work and may have been stuck for up to ${formatDuration(upTo)}`
+        ? `, may have skipped some work and been stuck for up to ${formatDuration(upTo)}`
         : ''
   return formatRow(fault, outcome, time, ending)
 }

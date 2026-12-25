@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { runFaults } from '../src/index.ts'
@@ -212,14 +216,62 @@ test('says when it cannot tell whether the command was stuck', async () => {
     })
     work.then((r) => (r.ok ? r.json() : Promise.reject())).then(
       () => setTimeout(() => {}, 4000),
-      () => setTimeout(() => {}, 1500),
+      () => setTimeout(() => {}, Number(process.argv[1])),
     )`
-  const command = [process.execPath, '-e', script] as const
+  const command = [process.execPath, '-e', script, '1500'] as const
   const [, unclear] = await runFaults({ command, faults: ['http-500'], max: 500 })
   assert.equal(unclear!.outcome, 'ok')
   assert.ok(unclear!.upTo! >= 1500, `up to ${unclear!.upTo}`)
   const [, clear] = await runFaults({ command, faults: ['http-500'], max: 60_000 })
   assert.equal(clear!.upTo, undefined)
+
+  // Stuck for 6 s, without the usual 4 s of work: the difference alone hides it.
+  const longer = [process.execPath, '-e', script, '6000'] as const
+  const [, hidden] = await runFaults({ command: longer, faults: ['http-500'], max: 5500 })
+  assert.equal(hidden!.outcome, 'ok')
+  assert.ok(hidden!.upTo! >= 6000, `up to ${hidden!.upTo}`)
+})
+
+test('does not blame a fault for the time that commands wait for each other', async (t) => {
+  // Like a model with a rate limit: it serves one command at a time.
+  let last = Promise.resolve()
+  const model = createServer((_, res) => {
+    last = last.then(() => sleep(1500)).then(() => void res.end())
+  }).listen(0, '127.0.0.1')
+  t.after(() => model.close())
+  await once(model, 'listening')
+  const script = `
+    fetch(process.env.HANGUP_URL, { method: 'POST', body: JSON.stringify({ id: 1, method: 'tools/call' }) })
+      .then((r) => r.text(), () => {})
+      .then(() => fetch(process.argv[1]))`
+  const url = `http://127.0.0.1:${(model.address() as AddressInfo).port}`
+  const results = await runFaults({
+    command: [process.execPath, '-e', script, url],
+    faults: ['http-500', 'reset', 'bad-json', 'cut'],
+    max: 2500,
+  })
+  assert.deepEqual(
+    results.map(({ outcome }) => outcome),
+    ['ok', 'ok', 'ok', 'ok', 'ok'],
+  )
+})
+
+test('runs again, alone, only what was not seen waiting', async () => {
+  const started: unknown[] = []
+  const seen = async (env: Record<string, string>, faults: FaultName[], jobs?: number) => {
+    started.length = 0
+    const onStart = (fault: unknown) => started.push(fault)
+    const results = await run(env, { faults, jobs, max: 500, onStart })
+    assert.deepEqual(
+      results.map(({ outcome }) => outcome),
+      ['ok', 'stuck', 'stuck'],
+    )
+    return started.length
+  }
+  const slow = { SLOW_MS: '3000' }
+  assert.equal(await seen(slow, ['http-500', 'reset']), 5)
+  assert.equal(await seen(slow, ['http-500', 'reset'], 1), 3)
+  assert.equal(await seen({ GIVE_UP_MS: '3000', THINK_MS: '1000' }, ['stall', 'silent']), 3)
 })
 
 test('puts an address with $ in the arguments as it is', async () => {

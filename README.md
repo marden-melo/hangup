@@ -29,7 +29,7 @@ Then put the command that runs it after `--`:
 npx hangup -- node agent.js
 ```
 
-Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends. What your command usually does after the call, such as asking the model for the next step, is not counted. If it fails and skips that work, all of the time counts. If it ends well but skips part of that work, Hangup can't always tell why, and the row says for how long it may have been stuck.
+Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends. A command that only looks stuck because of its total time runs again, alone, since commands that share a model or a database can keep each other waiting. What your command usually does after the call, such as asking the model for the next step, is not counted. If it fails and skips that work, all of the time counts. If it ends well but skips part of that work, Hangup can't always tell why, and the row says for how long it may have been stuck, unless it took about as long as usual.
 
 It comes with a small MCP server that has one tool, `echo`. To test with your own tools, put Hangup in front of your server. It passes everything along except the calls it breaks, and those never reach your server:
 
@@ -108,7 +108,7 @@ Letting go is half of it. With `--times 1` only the first call breaks and the ne
 npx hangup --times 1 -- node agent.js
 ```
 
-An agent that tries again ends as usual. One that crashes shows its exit code next to the fault.
+An agent that tries again ends as usual. One that crashes shows its exit code next to the fault, and with `--fail-on-crash` it makes Hangup exit with 1 too, so a build can check that your agent recovers.
 
 ## Keep it fixed
 
@@ -130,22 +130,37 @@ npx hangup serve --fault silent --target http://localhost:3000/mcp
 
 Add the address it prints to the app and use it as usual. Hangup tells you when a call breaks and when the app gives up on it. With faults that close the connection, such as `end`, it only knows that if the app cancels the call, so watch the app too.
 
+## Your agent runs in a container
+
+Say what this computer is called in there with `--host`, and pass the address on:
+
+```sh
+npx hangup --host host.docker.internal -- docker run --rm -e HANGUP_URL my-agent
+```
+
+On Linux, `host.docker.internal` needs `--add-host host.docker.internal:host-gateway` in `docker run`, and Hangup has to listen where the container can reach it, such as `--listen 172.17.0.1`, the usual address of Docker. Only use `--listen 0.0.0.0` in a network that you trust: anyone in it can reach Hangup, and your `--target` through it.
+
+When Hangup stops a stuck command, it stops `docker run` and not the container, which may stay behind. Look for it with `docker ps`.
+
 ## Options
 
-| Option            | Default      |                                                          |
-| ----------------- | ------------ | -------------------------------------------------------- |
-| `--fault <name>`  | all of them  | Only this fault. Can be repeated                         |
-| `--target <url>`  |              | Break the calls to your own MCP server                   |
-| `--method <name>` | `tools/call` | The call to break, such as `initialize` or `tools/list`  |
-| `--times <n>`     | all of them  | Break only the first calls and answer the next ones      |
-| `--max <time>`    | `10s`        | Longer than this is stuck                                |
-| `--wait <time>`   | `70s`        | Stop measuring after this. Never less than `--max`       |
-| `--jobs <n>`      | all of them  | Commands at the same time. Use 1 if yours cannot overlap |
-| `--port <n>`      | `4870`       | Port for `hangup serve`                                  |
-| `--json`          |              | Print the results as JSON                                |
-| `--verbose`       |              | Print what your command printed                          |
+| Option            | Default      |                                                              |
+| ----------------- | ------------ | ------------------------------------------------------------ |
+| `--fault <name>`  | all of them  | Only this fault. Can be repeated                             |
+| `--target <url>`  |              | Break the calls to your own MCP server                       |
+| `--method <name>` | `tools/call` | The call to break, such as `initialize` or `tools/list`      |
+| `--times <n>`     | all of them  | Break only the first calls and answer the next ones          |
+| `--max <time>`    | `10s`        | Longer than this is stuck                                    |
+| `--wait <time>`   | `70s`        | Stop measuring after this. Never less than `--max`           |
+| `--fail-on-crash` |              | Exit with 1 also when your command fails after a broken call |
+| `--jobs <n>`      | all of them  | Commands at the same time. Use 1 if yours cannot overlap     |
+| `--host <name>`   |              | Another name of this computer, for an agent in a container   |
+| `--listen <ip>`   | `127.0.0.1`  | The address to listen on                                     |
+| `--port <n>`      | `4870`       | Port for `hangup serve`                                      |
+| `--json`          |              | Print the results as JSON                                    |
+| `--verbose`       |              | Print what your command printed                              |
 
-If your agent calls a paid model, each run costs what one run of your agent costs: nine in total, or two with a single `--fault`.
+If your agent calls a paid model, each run costs what one run of your agent costs: nine in total, or two with a single `--fault`. Each fault that has to run again, alone, adds one.
 
 ## Use it in your tests
 

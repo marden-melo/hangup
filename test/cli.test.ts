@@ -98,6 +98,17 @@ test('shows how the command ended when the call broke', () => {
   assert.match(stdout, /server fails with a 500, exit code 7$/m)
 })
 
+test('fails when the command crashed only if asked', () => {
+  const command = ['-f', 'http-500', '--max', '60s', '--', process.execPath, agent]
+  const usual = hangup(command, { QUIT: '7' })
+  assert.equal(usual.status, 0)
+  assert.doesNotMatch(usual.stdout, /Crashed/)
+  const strict = hangup(['--fail-on-crash', ...command], { QUIT: '7' })
+  assert.equal(strict.status, 1)
+  assert.match(strict.stdout, /Never stuck for more than 60\.0 s\.\n {2}Crashed in 1 of 1\.\n\n$/)
+  assert.equal(hangup(['--fail-on-crash', ...command]).status, 0)
+})
+
 test('explains why it could not test', () => {
   const missed = hangup(['--', process.execPath, agent], { CALLS: '0' })
   assert.equal(missed.status, 2)

@@ -7,7 +7,7 @@ for (const argument of process.argv.slice(2)) {
   options[name] = value
 }
 const { HANGUP_URL = '', CALLS = '1', GIVE_UP_MS = '60000', THINK_MS = '0' } = options
-const { CANCEL_MS, QUIT, EXIT, STAY } = options
+const { CANCEL_MS, QUIT, EXIT, STAY, SLOW_MS = '0' } = options
 
 const post = (message: object) =>
   fetch(HANGUP_URL, {
@@ -28,6 +28,8 @@ for (let i = 0; i < Number(CALLS); i++) {
     await sleep(Number(CANCEL_MS))
     await post({ method: 'notifications/cancelled', params: { requestId: 1 } })
   }
+  // Slow to react to an error that it already has.
+  await sleep(Number(SLOW_MS))
   if (QUIT) process.exit(Number(QUIT))
 }
 await sleep(Number(THINK_MS))
