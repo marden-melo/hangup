@@ -130,6 +130,18 @@ npx hangup serve --fault silent --target http://localhost:3000/mcp
 
 Add the address it prints to the app and use it as usual. Hangup tells you when a call breaks and when the app gives up on it. With faults that close the connection, such as `end`, it only knows that if the app cancels the call, so watch the app too.
 
+## Your agent runs in a container
+
+Say what this computer is called in there with `--host`, and pass the address on:
+
+```sh
+npx hangup --host host.docker.internal -- docker run --rm -e HANGUP_URL my-agent
+```
+
+On Linux, `host.docker.internal` needs `--add-host host.docker.internal:host-gateway` in `docker run`, and Hangup has to listen where the container can reach it, such as `--listen 172.17.0.1`, the usual address of Docker. Only use `--listen 0.0.0.0` in a network that you trust: anyone in it can reach Hangup, and your `--target` through it.
+
+When Hangup stops a stuck command, it stops `docker run` and not the container, which may stay behind. Look for it with `docker ps`.
+
 ## Options
 
 | Option            | Default      |                                                              |
@@ -142,6 +154,8 @@ Add the address it prints to the app and use it as usual. Hangup tells you when 
 | `--wait <time>`   | `70s`        | Stop measuring after this. Never less than `--max`           |
 | `--fail-on-crash` |              | Exit with 1 also when your command fails after a broken call |
 | `--jobs <n>`      | all of them  | Commands at the same time. Use 1 if yours cannot overlap     |
+| `--host <name>`   |              | Another name of this computer, for an agent in a container   |
+| `--listen <ip>`   | `127.0.0.1`  | The address to listen on                                     |
 | `--port <n>`      | `4870`       | Port for `hangup serve`                                      |
 | `--json`          |              | Print the results as JSON                                    |
 | `--verbose`       |              | Print what your command printed                              |

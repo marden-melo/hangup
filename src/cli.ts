@@ -31,6 +31,8 @@ const HELP = `
         --wait <time>      stop measuring after this, at least --max (default ${formatDuration(DEFAULT_WAIT)})
         --fail-on-crash    also fail when your command fails after a broken call
         --jobs <n>         commands at the same time (default all)
+        --host <name>      the name of this computer inside a container, such as host.docker.internal
+        --listen <ip>      the address to listen on (default 127.0.0.1, only this computer)
         --port <n>         port for serve (default ${DEFAULT_PORT})
         --json             print the results as JSON
         --verbose          print what your command printed
@@ -58,6 +60,8 @@ function readOptions(args: string[]) {
       wait: { type: 'string' },
       jobs: { type: 'string' },
       port: { type: 'string' },
+      host: { type: 'string' },
+      listen: { type: 'string' },
       'fail-on-crash': { type: 'boolean' },
       json: { type: 'boolean' },
       verbose: { type: 'boolean' },

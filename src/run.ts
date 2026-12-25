@@ -19,6 +19,10 @@ export interface RunOptions {
   times?: number | undefined
   /** Your MCP server. Without it a small built-in server answers. */
   target?: string | URL | undefined
+  /** The address of this computer to listen on. Default: `127.0.0.1`. See `HangupOptions`. */
+  listen?: string | undefined
+  /** Another name of this computer, for a command in a container. See `HangupOptions`. */
+  host?: string | undefined
   /** A command that a fault delays for longer than this, in ms, is stuck. Default: 10 s. */
   max?: number | undefined
   /** How long to keep measuring a stuck command, in ms, before killing it. At least `max`. Default: 70 s. */
@@ -175,6 +179,8 @@ async function runOnce(
     method: options.method,
     times: options.times,
     target: options.target,
+    listen: options.listen,
+    host: options.host,
     onEvent(event) {
       if (event.type === 'gave-up') {
         const to = performance.now() - calledAt!

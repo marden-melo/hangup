@@ -130,6 +130,18 @@ npx hangup serve --fault silent --target http://localhost:3000/mcp
 
 Cadastre no programa o endereço que aparecer e use normalmente. O Hangup avisa quando uma chamada quebra e quando o programa desiste dela. Nas falhas que fecham a conexão, como `end`, ele só sabe disso se o programa cancelar a chamada, então observe o programa também.
 
+## O seu agente roda em um contêiner
+
+Diga com `--host` como este computador se chama lá dentro e repasse o endereço:
+
+```sh
+npx hangup --host host.docker.internal -- docker run --rm -e HANGUP_URL meu-agente
+```
+
+No Linux, `host.docker.internal` precisa de `--add-host host.docker.internal:host-gateway` no `docker run`, e o Hangup tem que escutar onde o contêiner alcança, como em `--listen 172.17.0.1`, o endereço comum do Docker. Só use `--listen 0.0.0.0` em uma rede em que você confia: qualquer pessoa nela alcança o Hangup e, por ele, o seu `--target`.
+
+Quando o Hangup para um comando travado, ele para o `docker run`, e não o contêiner, que pode continuar rodando. Procure por ele com `docker ps`.
+
 ## Opções
 
 | Opção             | Padrão       |                                                           |
@@ -142,6 +154,8 @@ Cadastre no programa o endereço que aparecer e use normalmente. O Hangup avisa 
 | `--wait <tempo>`  | `70s`        | Para de medir depois disso. Nunca menos que `--max`       |
 | `--fail-on-crash` |              | Termina com 1 também se o comando falhar depois da quebra |
 | `--jobs <n>`      | todas        | Comandos ao mesmo tempo. Use 1 se o seu não puder repetir |
+| `--host <nome>`   |              | Outro nome deste computador, para um agente em contêiner  |
+| `--listen <ip>`   | `127.0.0.1`  | O endereço em que escuta                                  |
 | `--port <n>`      | `4870`       | Porta do `hangup serve`                                   |
 | `--json`          |              | Mostra o resultado em JSON                                |
 | `--verbose`       |              | Mostra o que o seu comando escreveu                       |
