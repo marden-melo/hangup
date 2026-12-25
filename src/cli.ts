@@ -5,6 +5,7 @@ import { faultNames, faults, toFaultName } from './faults.ts'
 import { formatDuration, formatResult, formatSummary, parseDuration, plain } from './format.ts'
 import { startLiveRows } from './live.ts'
 import { DEFAULT_MAX, DEFAULT_WAIT, runFaults } from './run.ts'
+import type { Result } from './run.ts'
 import { startHangup } from './server.ts'
 import { version } from './version.ts'
 
@@ -28,7 +29,10 @@ const HELP = `
         --times <n>        break only the first n calls, to see your agent recover
         --max <time>       longer than this is stuck (default ${formatDuration(DEFAULT_MAX)})
         --wait <time>      stop measuring after this, at least --max (default ${formatDuration(DEFAULT_WAIT)})
+        --fail-on-crash    also fail when your command fails after a broken call
         --jobs <n>         commands at the same time (default all)
+        --host <name>      the name of this computer inside a container, such as host.docker.internal
+        --listen <ip>      the address to listen on (default 127.0.0.1, only this computer)
         --port <n>         port for serve (default ${DEFAULT_PORT})
         --json             print the results as JSON
         --verbose          print what your command printed
@@ -38,7 +42,7 @@ const HELP = `
   Faults
 ${faultNames.map((name) => `    ${name.padEnd(10)} ${faults[name].summary}`).join('\n')}
 
-  Exit code: 0 never stuck, 1 stuck, 2 could not test.
+  Exit code: 0 never stuck, 1 stuck (or crashed, with --fail-on-crash), 2 could not test.
 `
 
 class UsageError extends Error {}
@@ -56,6 +60,9 @@ function readOptions(args: string[]) {
       wait: { type: 'string' },
       jobs: { type: 'string' },
       port: { type: 'string' },
+      host: { type: 'string' },
+      listen: { type: 'string' },
+      'fail-on-crash': { type: 'boolean' },
       json: { type: 'boolean' },
       verbose: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
@@ -130,12 +137,15 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
     .finally(live?.stop)
   if (!results) return stopCode
 
+  const crashed = options['fail-on-crash'] ? results.filter(hasCrashed).length : 0
   const healthy = results[0]!
   const couldTest = healthy.outcome === 'ok' && healthy.exitCode === 0
   if (json) {
     console.log(JSON.stringify(results, null, 2))
   } else if (couldTest) {
-    console.log(`\n${formatSummary(results, max)}\n`)
+    console.log(`\n${formatSummary(results, max)}`)
+    if (crashed > 0) console.log(`  Crashed in ${crashed} of ${results.length - 1}.`)
+    console.log()
     if (results.some((result) => result.outcome === 'stuck')) {
       console.log(`  How to fix it: ${HOW_TO_FIX}\n`)
     }
@@ -153,8 +163,12 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
   }
 
   if (!couldTest || results.some((result) => result.outcome === 'missed')) return 2
-  return results.some((result) => result.outcome === 'stuck') ? 1 : 0
+  return crashed > 0 || results.some((result) => result.outcome === 'stuck') ? 1 : 0
 }
+
+/** The command failed by itself. One that Hangup had to kill is stuck, and counted as such. */
+const hasCrashed = ({ fault, killed, exitCode }: Result) =>
+  fault !== null && !killed && exitCode !== 0
 
 async function serve(options: Options): Promise<void> {
   const fault = options.faults?.[0] ?? 'silent'

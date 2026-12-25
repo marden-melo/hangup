@@ -200,6 +200,37 @@ test('setFault changes the next calls', async (t) => {
   )
 })
 
+test('answers a container only by the name it was given', async (t) => {
+  const ask = (url: string, headers: Record<string, string>) =>
+    new Promise<number>((resolve, reject) => {
+      const { port, pathname } = new URL(url)
+      request({ host: '127.0.0.1', port, path: pathname, method: 'POST', headers }, (response) => {
+        response.resume()
+        resolve(response.statusCode!)
+      })
+        .on('error', reject)
+        .end(JSON.stringify({ jsonrpc: '2.0', ...call }))
+    })
+  const { url } = await start(t, { host: 'Host.Docker.Internal' })
+  assert.match(url, /^http:\/\/host\.docker\.internal:\d+\/mcp$/)
+  assert.equal(await ask(url, { host: new URL(url).host }), 200)
+  assert.equal(await ask(url, { host: 'localhost' }), 200)
+  assert.equal(await ask(url, { host: 'evil.example' }), 403)
+  const website = { host: new URL(url).host, origin: 'https://evil.example' }
+  assert.equal(await ask(url, website), 403)
+
+  const closed = await start(t)
+  assert.equal(await ask(closed.url, { host: 'host.docker.internal' }), 403)
+})
+
+test('listens on the address it is given', async (t) => {
+  const { url } = await start(t, { listen: '::1' })
+  assert.match(url, /^http:\/\/\[::1\]:\d+\/mcp$/)
+  assert.equal((await post(url, call)).status, 200)
+  await assert.rejects(startHangup({ listen: 'localhost' }), /must be an IP/)
+  await assert.rejects(startHangup({ host: 'http://a' }), /only a name/)
+})
+
 test('refuses other hosts and websites', async (t) => {
   const { url, events } = await start(t)
   for (const [headers, status] of [

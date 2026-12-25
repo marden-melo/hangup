@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { isIP } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { faults, toFaultName } from './faults.ts'
 import type { FaultName } from './faults.ts'
@@ -30,6 +31,16 @@ export interface HangupOptions {
   target?: string | URL | undefined
   /** Default: any free port. */
   port?: number | undefined
+  /**
+   * The address of this computer to listen on. Anyone who can reach it can use the server, and your
+   * `target` through it. Default: `127.0.0.1`, which only this computer reaches.
+   */
+  listen?: string | undefined
+  /**
+   * Another name that the client uses for this computer, such as `host.docker.internal` inside a
+   * container. It goes in the address, and requests to it are accepted.
+   */
+  host?: string | undefined
   onEvent?: ((event: HangupEvent) => void) | undefined
 }
 
@@ -58,6 +69,15 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
   if (target && !/^https?:$/.test(target.protocol)) {
     throw new Error('The target must be an http or https address.')
   }
+  const { listen = '127.0.0.1' } = options
+  if (!isIP(listen)) throw new Error('The address to listen on must be an IP, such as 127.0.0.1.')
+  if (options.host !== undefined && !/^[\w.-]+$/.test(options.host)) {
+    throw new Error('The host must be only a name, such as host.docker.internal.')
+  }
+  const address = isIP(listen) === 6 ? `[${listen}]` : listen
+  const everywhere = listen === '0.0.0.0' || listen === '::'
+  const name = options.host?.toLowerCase() ?? (everywhere ? '127.0.0.1' : address)
+  const names = everywhere ? [name] : [name, address]
   let fault = options.fault && toFaultName(options.fault)
   let calls = 0
   const waiting = new Set<BrokenCall>()
@@ -112,7 +132,8 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
     const { host = '', origin = 'localhost' } = req.headers
     // An image or a link in it sends no origin, but the browser says where it comes from.
     const hidden = !req.headers.origin && req.headers['sec-fetch-site'] === 'cross-site'
-    if (hidden || !LOCAL_HOST.test(host) || !LOCAL_HOST.test(origin)) {
+    const known = LOCAL_HOST.test(host) || names.includes(host.toLowerCase().replace(/:\d+$/, ''))
+    if (hidden || !known || !LOCAL_HOST.test(origin)) {
       sendJson(res, 403, { error: 'Hangup only answers local requests.' })
       return
     }
@@ -122,12 +143,12 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
     req.on('error', () => res.destroy())
   })
 
-  server.listen(options.port ?? 0, '127.0.0.1')
+  server.listen(options.port ?? 0, listen)
   await once(server, 'listening')
   const { port } = server.address() as AddressInfo
 
   return {
-    url: `http://127.0.0.1:${port}${target?.pathname ?? '/mcp'}${target?.search ?? ''}`,
+    url: `http://${name}:${port}${target?.pathname ?? '/mcp'}${target?.search ?? ''}`,
     setFault(next) {
       fault = next && toFaultName(next)
     },
