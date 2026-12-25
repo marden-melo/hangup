@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { delay, ENDING_MS, seenWaits } from './delay.ts'
+import { covered, delay, ENDING_MS, seenWaits } from './delay.ts'
 import type { Wait } from './delay.ts'
 import { faultNames, faults, toFaultName } from './faults.ts'
 import type { FaultName } from './faults.ts'
@@ -23,7 +23,7 @@ export interface RunOptions {
   max?: number | undefined
   /** How long to keep measuring a stuck command, in ms, before killing it. At least `max`. Default: 70 s. */
   wait?: number | undefined
-  /** How many commands run at the same time. Default: all of them. */
+  /** How many commands run at the same time. Default: all of them. With 1, none runs again. */
   jobs?: number | undefined
   onStart?: ((fault: FaultName | null) => void) | undefined
   /** The first call was broken. `usual` is what the command takes from there when nothing is. */
@@ -70,6 +70,10 @@ const MAX_TIMER = 2 ** 31 - 1
 /**
  * Runs the command once with nothing broken and then once per fault.
  * Stops after the first run if the command failed or never made the call.
+ *
+ * Commands that run at the same time can slow each other down, by waiting in line for the same
+ * model for example. One that only looks stuck by its total time runs again, alone, and that
+ * result is the one that counts.
  */
 export async function runFaults(options: RunOptions): Promise<Result[]> {
   const { signal, onResult } = options
@@ -81,17 +85,28 @@ export async function runFaults(options: RunOptions): Promise<Result[]> {
 
   const queue = [...chosen]
   const results = new Map<FaultName, Result>()
+  const jobs = Math.min(options.jobs ?? Infinity, chosen.length)
+  const again: FaultName[] = []
 
   async function work(): Promise<void> {
     for (let fault = queue.shift(); fault && !signal?.aborted; fault = queue.shift()) {
-      const { result } = await runOnce(options, fault, usual)
+      const { result, seenStuck } = await runOnce(options, fault, usual)
       if (signal?.aborted) return
-      results.set(fault, result)
-      onResult?.(result)
+      if (jobs > 1 && result.outcome === 'stuck' && !seenStuck) again.push(fault)
+      else finish(fault, result)
     }
   }
-  const jobs = Math.min(options.jobs ?? Infinity, chosen.length)
+  function finish(fault: FaultName, result: Result): void {
+    results.set(fault, result)
+    onResult?.(result)
+  }
   await Promise.all(Array.from({ length: jobs }, work))
+  for (const fault of again) {
+    signal?.throwIfAborted()
+    const { result } = await runOnce(options, fault, usual)
+    signal?.throwIfAborted()
+    finish(fault, result)
+  }
   signal?.throwIfAborted()
 
   return [healthy, ...chosen.flatMap((fault) => results.get(fault) ?? [])]
@@ -128,7 +143,7 @@ async function runOnce(
   options: RunOptions,
   fault: FaultName | null,
   usual = 0,
-): Promise<{ result: Result; usual: number }> {
+): Promise<{ result: Result; usual: number; seenStuck: boolean }> {
   const { command, max = DEFAULT_MAX, signal } = options
   const wait = Math.max(max, options.wait ?? DEFAULT_WAIT)
   const waits: Wait[] = []
@@ -207,8 +222,9 @@ async function runOnce(
 
     const exitCode = killed ? null : child.exitCode
     const took = endedAt - (calledAt ?? startedAt)
+    const held = fault !== null && faults[fault].holds === true && open.size > 0
     // Connections may close a little after the command ended, too late to be seen here.
-    if (fault && faults[fault].holds) {
+    if (held) {
       for (const from of open.values()) waits.push({ from, to: took, cancelled: false })
     }
     const ms =
@@ -218,7 +234,8 @@ async function runOnce(
           ? took - usual
           : delay({ took, usual, failed: exitCode !== 0, waits })
     const stuck = fault !== null && (killed || ms > max)
-    const letGo = waits.length > 0 && seenWaits(waits, took).length === waits.length
+    const seen = seenWaits(waits, took)
+    const letGo = waits.length > 0 && seen.length === waits.length
     // A command that took its usual time did its usual work.
     const unclear =
       fault !== null &&
@@ -241,6 +258,8 @@ async function runOnce(
         output,
       },
       usual: took,
+      // The client was seen waiting for the answer, so nothing else explains the time.
+      seenStuck: covered(seen) > max || (killed && held),
     }
   } finally {
     clearTimeout(timer)

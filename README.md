@@ -29,7 +29,7 @@ Then put the command that runs it after `--`:
 npx hangup -- node agent.js
 ```
 
-Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends. What your command usually does after the call, such as asking the model for the next step, is not counted. If it fails and skips that work, all of the time counts. If it ends well but skips part of that work, Hangup can't always tell why, and the row says for how long it may have been stuck, unless it took about as long as usual.
+Hangup runs the command once with nothing broken, then once for each fault, all at the same time. The clock starts when the tool call breaks and stops when your command ends. A command that only looks stuck because of its total time runs again, alone, since commands that share a model or a database can keep each other waiting. What your command usually does after the call, such as asking the model for the next step, is not counted. If it fails and skips that work, all of the time counts. If it ends well but skips part of that work, Hangup can't always tell why, and the row says for how long it may have been stuck, unless it took about as long as usual.
 
 It comes with a small MCP server that has one tool, `echo`. To test with your own tools, put Hangup in front of your server. It passes everything along except the calls it breaks, and those never reach your server:
 
@@ -145,7 +145,7 @@ Add the address it prints to the app and use it as usual. Hangup tells you when 
 | `--json`          |              | Print the results as JSON                                |
 | `--verbose`       |              | Print what your command printed                          |
 
-If your agent calls a paid model, each run costs what one run of your agent costs: nine in total, or two with a single `--fault`.
+If your agent calls a paid model, each run costs what one run of your agent costs: nine in total, or two with a single `--fault`. Each fault that has to run again, alone, adds one.
 
 ## Use it in your tests
 
