@@ -108,7 +108,7 @@ Desistir é só metade. Com `--times 1`, apenas a primeira chamada quebra e as p
 npx hangup --times 1 -- node agent.js
 ```
 
-Um agente que tenta de novo termina normalmente. Um que quebra mostra o código de saída ao lado da falha.
+Um agente que tenta de novo termina normalmente. Um que quebra mostra o código de saída ao lado da falha e, com `--fail-on-crash`, faz o Hangup terminar com código 1 também. Assim um build pode conferir se o agente se recupera.
 
 ## Para não travar de novo
 
@@ -140,6 +140,7 @@ Cadastre no programa o endereço que aparecer e use normalmente. O Hangup avisa 
 | `--times <n>`     | todas        | Quebra só as primeiras chamadas e responde as próximas    |
 | `--max <tempo>`   | `10s`        | Acima disso, está travado                                 |
 | `--wait <tempo>`  | `70s`        | Para de medir depois disso. Nunca menos que `--max`       |
+| `--fail-on-crash` |              | Termina com 1 também se o comando falhar depois da quebra |
 | `--jobs <n>`      | todas        | Comandos ao mesmo tempo. Use 1 se o seu não puder repetir |
 | `--port <n>`      | `4870`       | Porta do `hangup serve`                                   |
 | `--json`          |              | Mostra o resultado em JSON                                |

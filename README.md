@@ -108,7 +108,7 @@ Letting go is half of it. With `--times 1` only the first call breaks and the ne
 npx hangup --times 1 -- node agent.js
 ```
 
-An agent that tries again ends as usual. One that crashes shows its exit code next to the fault.
+An agent that tries again ends as usual. One that crashes shows its exit code next to the fault, and with `--fail-on-crash` it makes Hangup exit with 1 too, so a build can check that your agent recovers.
 
 ## Keep it fixed
 
@@ -132,18 +132,19 @@ Add the address it prints to the app and use it as usual. Hangup tells you when 
 
 ## Options
 
-| Option            | Default      |                                                          |
-| ----------------- | ------------ | -------------------------------------------------------- |
-| `--fault <name>`  | all of them  | Only this fault. Can be repeated                         |
-| `--target <url>`  |              | Break the calls to your own MCP server                   |
-| `--method <name>` | `tools/call` | The call to break, such as `initialize` or `tools/list`  |
-| `--times <n>`     | all of them  | Break only the first calls and answer the next ones      |
-| `--max <time>`    | `10s`        | Longer than this is stuck                                |
-| `--wait <time>`   | `70s`        | Stop measuring after this. Never less than `--max`       |
-| `--jobs <n>`      | all of them  | Commands at the same time. Use 1 if yours cannot overlap |
-| `--port <n>`      | `4870`       | Port for `hangup serve`                                  |
-| `--json`          |              | Print the results as JSON                                |
-| `--verbose`       |              | Print what your command printed                          |
+| Option            | Default      |                                                              |
+| ----------------- | ------------ | ------------------------------------------------------------ |
+| `--fault <name>`  | all of them  | Only this fault. Can be repeated                             |
+| `--target <url>`  |              | Break the calls to your own MCP server                       |
+| `--method <name>` | `tools/call` | The call to break, such as `initialize` or `tools/list`      |
+| `--times <n>`     | all of them  | Break only the first calls and answer the next ones          |
+| `--max <time>`    | `10s`        | Longer than this is stuck                                    |
+| `--wait <time>`   | `70s`        | Stop measuring after this. Never less than `--max`           |
+| `--fail-on-crash` |              | Exit with 1 also when your command fails after a broken call |
+| `--jobs <n>`      | all of them  | Commands at the same time. Use 1 if yours cannot overlap     |
+| `--port <n>`      | `4870`       | Port for `hangup serve`                                      |
+| `--json`          |              | Print the results as JSON                                    |
+| `--verbose`       |              | Print what your command printed                              |
 
 If your agent calls a paid model, each run costs what one run of your agent costs: nine in total, or two with a single `--fault`. Each fault that has to run again, alone, adds one.
 
