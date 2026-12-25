@@ -29,7 +29,7 @@ Em seguida, coloque depois de `--` o comando que roda o agente:
 npx hangup -- node agent.js
 ```
 
-O Hangup roda o comando uma vez sem quebrar nada e depois uma vez para cada falha, todas ao mesmo tempo. O relógio começa quando a chamada da ferramenta quebra e para quando o seu comando termina. O que ele costuma fazer depois da chamada, como perguntar ao modelo qual é o próximo passo, não entra na conta. Se ele falhar e pular essa parte, todo o tempo conta. Se ele terminar bem mas pular parte desse trabalho, nem sempre dá para saber o motivo, e a linha mostra por quanto tempo ele pode ter ficado travado.
+O Hangup roda o comando uma vez sem quebrar nada e depois uma vez para cada falha, todas ao mesmo tempo. O relógio começa quando a chamada da ferramenta quebra e para quando o seu comando termina. O que ele costuma fazer depois da chamada, como perguntar ao modelo qual é o próximo passo, não entra na conta. Se ele falhar e pular essa parte, todo o tempo conta. Se ele terminar bem mas pular parte desse trabalho, nem sempre dá para saber o motivo, e a linha mostra por quanto tempo ele pode ter ficado travado, a não ser que ele tenha levado mais ou menos o tempo de sempre.
 
 Ele já vem com um pequeno servidor MCP que tem uma ferramenta, `echo`. Para testar com as suas ferramentas, coloque o Hangup na frente do seu servidor. Ele repassa tudo, menos as chamadas que quebra, e essas nunca chegam ao seu servidor:
 

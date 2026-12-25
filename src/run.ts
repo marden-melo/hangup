@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { delay, ENDING_MS } from './delay.ts'
+import { delay, ENDING_MS, seenWaits } from './delay.ts'
 import type { Wait } from './delay.ts'
 import { faultNames, faults, toFaultName } from './faults.ts'
 import type { FaultName } from './faults.ts'
@@ -47,8 +47,9 @@ export interface Result {
   /** The command was still running when the wait was over, so the real delay is longer than `ms`. */
   killed: boolean
   /**
-   * Set when the command ended well but sooner than usual, so it skipped some of its work, and
-   * nothing showed whether it was stuck in the meantime. The delay is somewhere up to this, in ms.
+   * Set when the command ended well, but not in its usual time, and nothing showed that it let go
+   * of the call. It may have skipped some of its work and been stuck instead. The delay is
+   * somewhere up to this, in ms.
    */
   upTo?: number
   /** How many times the command made the call. */
@@ -217,8 +218,15 @@ async function runOnce(
           ? took - usual
           : delay({ took, usual, failed: exitCode !== 0, waits })
     const stuck = fault !== null && (killed || ms > max)
+    const letGo = waits.length > 0 && seenWaits(waits, took).length === waits.length
+    // A command that took its usual time did its usual work.
     const unclear =
-      fault !== null && exitCode === 0 && !waits.length && took > max && took < usual - ENDING_MS
+      fault !== null &&
+      exitCode === 0 &&
+      !stuck &&
+      !letGo &&
+      took > max &&
+      Math.abs(took - usual) > ENDING_MS
     const outcome = calledAt === undefined ? 'missed' : stuck ? 'stuck' : 'ok'
     return {
       result: {

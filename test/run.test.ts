@@ -212,14 +212,20 @@ test('says when it cannot tell whether the command was stuck', async () => {
     })
     work.then((r) => (r.ok ? r.json() : Promise.reject())).then(
       () => setTimeout(() => {}, 4000),
-      () => setTimeout(() => {}, 1500),
+      () => setTimeout(() => {}, Number(process.argv[1])),
     )`
-  const command = [process.execPath, '-e', script] as const
+  const command = [process.execPath, '-e', script, '1500'] as const
   const [, unclear] = await runFaults({ command, faults: ['http-500'], max: 500 })
   assert.equal(unclear!.outcome, 'ok')
   assert.ok(unclear!.upTo! >= 1500, `up to ${unclear!.upTo}`)
   const [, clear] = await runFaults({ command, faults: ['http-500'], max: 60_000 })
   assert.equal(clear!.upTo, undefined)
+
+  // Stuck for 6 s, without the usual 4 s of work: the difference alone hides it.
+  const longer = [process.execPath, '-e', script, '6000'] as const
+  const [, hidden] = await runFaults({ command: longer, faults: ['http-500'], max: 5500 })
+  assert.equal(hidden!.outcome, 'ok')
+  assert.ok(hidden!.upTo! >= 6000, `up to ${hidden!.upTo}`)
 })
 
 test('puts an address with $ in the arguments as it is', async () => {
