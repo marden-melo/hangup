@@ -1,0 +1,22 @@
+# Changelog
+
+The notes of the versions before this file are in the [releases](https://github.com/marden-melo/hangup/releases).
+
+## 0.3.0 (December 26, 2026)
+
+One more fault, results in Markdown, and fewer wrong results.
+
+### New
+
+- `keep-alive`, a fault in which the stream stays open and only sends comments, as when the tool behind a proxy has died. It runs by default, so a full test runs your command ten times instead of nine, and a build can start to fail if your agent waits forever for an answer. The AI SDK and the Python SDK, which let go of a silent stream after 5 minutes, were still waiting after 6.
+- `--markdown` prints the results as a table, for the page of a run in GitHub Actions.
+- `startHangup` reports an `unreachable` event when your `target` gives no valid answer, and `hangup serve` prints it.
+
+### Fixed
+
+- When `--target` could not be reached and your agent hid the error, Hangup said that everything was ok. Now it says what happened and exits with 2.
+- An agent that called again with a new client, and then cancelled, could be reported as stuck since its first call.
+- `runFaults` with `jobs: 0` tested nothing and looked like a success. Now it fails.
+- `--listen` with an IPv6 address in capitals or in its long form refused every request. `http://[::1]` now counts as this computer, like `localhost`.
+- The built-in server answers a batch of one request with a list, as JSON-RPC asks.
+- A time just under a second is shown as `1.0 s` and not `1000 ms`.

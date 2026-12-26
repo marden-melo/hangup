@@ -48,6 +48,22 @@ test('answers every call when there is no fault', async (t) => {
   assert.deepEqual(events, [{ type: 'answered', id: 7, method: 'tools/call' }])
 })
 
+test('answers a batch with a list, even when it has one request', async (t) => {
+  const { url } = await start(t)
+  const ping = { jsonrpc: '2.0', id: 1, method: 'ping' }
+  const pong = { jsonrpc: '2.0', id: 1, result: {} }
+  for (const [batch, answers] of [
+    [[ping], [pong]],
+    [
+      [ping, ping],
+      [pong, pong],
+    ],
+  ]) {
+    const response = await fetch(url, { method: 'POST', body: JSON.stringify(batch) })
+    assert.deepEqual(await response.json(), answers)
+  }
+})
+
 test('offers a version it knows when the client asks for another', async (t) => {
   const { url } = await start(t)
   const hello = await post(url, {
@@ -66,7 +82,7 @@ test('only breaks the chosen method', async (t) => {
 })
 
 const outcomes: Record<
-  Exclude<FaultName, 'silent' | 'stall'>,
+  Exclude<FaultName, 'silent' | 'stall' | 'keep-alive'>,
   (url: string) => Promise<unknown>
 > = {
   async end(url) {
@@ -114,6 +130,20 @@ test('silent opens the stream and stall does not answer at all', async (t) => {
   }
 })
 
+test('keep-alive writes comments until the client leaves', async (t) => {
+  const { url, events } = await start(t, { fault: 'keep-alive' })
+  const response = await post(url, call)
+  assert.equal(response.headers.get('content-type'), 'text/event-stream')
+  let text = ''
+  for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+    text += chunk
+    if (text.split('keep-alive').length > 2) break
+  }
+  assert.equal(text, ': hangup\n\n: keep-alive\n\n: keep-alive\n\n')
+  while (events.length < 2) await sleep(10)
+  assert.ok(events[1]?.type === 'gave-up' && !events[1].cancelled)
+})
+
 test('reports when the client closes the connection of a broken call', async (t) => {
   const { url, events } = await start(t, { fault: 'stall' })
   await assert.rejects(post(url, call, { signal: AbortSignal.timeout(400) }))
@@ -136,6 +166,16 @@ test('reports when the client cancels a broken call', async (t) => {
     events.map((event) => event.type),
     ['broken', 'gave-up'],
   )
+})
+
+test('takes a cancellation as the end of the last call with that id', async (t) => {
+  // A new client counts from the start again. The old one never cancelled its call.
+  const { url, events } = await start(t, { fault: 'end' })
+  await (await post(url, call)).text()
+  await (await post(url, call)).text()
+  await post(url, { method: 'notifications/cancelled', params: { requestId: 7 } })
+  const gaveUp = events.at(-1)
+  assert.ok(gaveUp?.type === 'gave-up' && gaveUp.call === 2, JSON.stringify(gaveUp))
 })
 
 test('tells apart the calls of clients that use the same id', async (t) => {
@@ -227,6 +267,8 @@ test('listens on the address it is given', async (t) => {
   const { url } = await start(t, { listen: '::1' })
   assert.match(url, /^http:\/\/\[::1\]:\d+\/mcp$/)
   assert.equal((await post(url, call)).status, 200)
+  const long = await start(t, { listen: '0:0:0:0:0:0:0:1' })
+  assert.equal((await post(long.url, call)).status, 200)
   await assert.rejects(startHangup({ listen: 'localhost' }), /must be an IP/)
   await assert.rejects(startHangup({ host: 'http://a' }), /only a name/)
 })
@@ -238,14 +280,16 @@ test('refuses other hosts and websites', async (t) => {
     [{ origin: 'https://evil.example' }, 403],
     [{ origin: 'http://localhost.evil.example' }, 403],
     [{ origin: 'null' }, 403],
+    [{ host: '[::1].evil.example' }, 403],
     [{ origin: 'http://localhost:3000' }, 200],
+    [{ host: '[::1]:4870', origin: 'http://[::1]:3000' }, 200],
   ] as const) {
     const body = JSON.stringify({ jsonrpc: '2.0', ...call })
     const [response] = await once(request(url, { method: 'POST', headers }).end(body), 'response')
     assert.equal(response.statusCode, status, JSON.stringify(headers))
     response.resume()
   }
-  assert.equal(events.length, 1)
+  assert.equal(events.length, 2)
 })
 
 test('refuses a body that is not JSON-RPC', async (t) => {
@@ -345,10 +389,26 @@ test('can be closed twice', async () => {
 })
 
 test('says when the target cannot be reached', async (t) => {
-  const { url } = await start(t, { target: 'http://127.0.0.1:1/mcp' })
+  const { url, events } = await start(t, { target: 'http://127.0.0.1:1/mcp' })
   const response = await post(url, call)
   assert.equal(response.status, 502)
-  assert.match((await json(response)).error, /^Could not reach http:\/\/127\.0\.0\.1:1/)
+  const { error } = await json(response)
+  assert.match(error, /^Could not reach http:\/\/127\.0\.0\.1:1/)
+  assert.deepEqual(events.at(-1), { type: 'unreachable', methods: ['tools/call'], error })
+})
+
+test('does not blame the target when the client leaves', async (t) => {
+  const upstream = createServer(() => undefined).listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  t.after(() => {
+    upstream.close()
+    upstream.closeAllConnections()
+  })
+  const { port } = upstream.address() as AddressInfo
+  const { url, events } = await start(t, { target: `http://127.0.0.1:${port}/mcp` })
+  await assert.rejects(post(url, call, { signal: AbortSignal.timeout(300) }))
+  await sleep(100)
+  assert.ok(!events.some((event) => event.type === 'unreachable'))
 })
 
 test('refuses a hidden request of a website, and a target that is not a website', async (t) => {

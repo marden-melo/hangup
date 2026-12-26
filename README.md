@@ -41,33 +41,35 @@ Your command has to make at least one tool call and then exit. It works with any
 
 ## What it breaks
 
-| Fault      | What happens                           |
-| ---------- | -------------------------------------- |
-| `end`      | The stream ends without an answer      |
-| `cut`      | The connection drops mid-stream        |
-| `silent`   | The stream stays open, saying nothing  |
-| `stall`    | The server never responds              |
-| `reset`    | The connection resets before an answer |
-| `http-500` | The server fails with a 500            |
-| `bad-json` | The answer is cut in half              |
-| `wrong-id` | The answer is for another request      |
+| Fault        | What happens                              |
+| ------------ | ----------------------------------------- |
+| `end`        | The stream ends without an answer         |
+| `cut`        | The connection drops mid-stream           |
+| `silent`     | The stream stays open, saying nothing     |
+| `keep-alive` | The stream only sends keep-alive comments |
+| `stall`      | The server never responds                 |
+| `reset`      | The connection resets before an answer    |
+| `http-500`   | The server fails with a 500               |
+| `bad-json`   | The answer is cut in half                 |
+| `wrong-id`   | The answer is for another request         |
 
 ## How popular clients do
 
 How long each client stayed stuck, with default options:
 
-| Fault      | [TypeScript SDK v1][v1] | [TypeScript SDK v2][v2] | [AI SDK][ai] | [Python SDK][py] |  [FastMCP][fm] |
-| ---------- | ----------------------: | ----------------------: | -----------: | ---------------: | -------------: |
-| `end`      |                **60 s** |                **60 s** |    under 1 s |        under 1 s |      under 1 s |
-| `cut`      |                **60 s** |                **60 s** |    under 1 s |        under 1 s |      under 1 s |
-| `silent`   |                **60 s** |                **60 s** |    **5 min** |        **5 min** | **over 6 min** |
-| `stall`    |                **60 s** |                **60 s** |    **5 min** |        **5 min** | **over 6 min** |
-| `reset`    |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
-| `http-500` |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
-| `bad-json` |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
-| `wrong-id` |                **60 s** |                **60 s** |    under 1 s |   **over 6 min** | **over 6 min** |
+| Fault        | [TypeScript SDK v1][v1] | [TypeScript SDK v2][v2] |   [AI SDK][ai] | [Python SDK][py] |  [FastMCP][fm] |
+| ------------ | ----------------------: | ----------------------: | -------------: | ---------------: | -------------: |
+| `end`        |                **60 s** |                **60 s** |      under 1 s |        under 1 s |      under 1 s |
+| `cut`        |                **60 s** |                **60 s** |      under 1 s |        under 1 s |      under 1 s |
+| `silent`     |                **60 s** |                **60 s** |      **5 min** |        **5 min** | **over 6 min** |
+| `keep-alive` |                **60 s** |                **60 s** | **over 6 min** |   **over 6 min** | **over 6 min** |
+| `stall`      |                **60 s** |                **60 s** |      **5 min** |        **5 min** | **over 6 min** |
+| `reset`      |               under 1 s |               under 1 s |      under 1 s |        under 1 s |      under 1 s |
+| `http-500`   |               under 1 s |               under 1 s |      under 1 s |        under 1 s |      under 1 s |
+| `bad-json`   |               under 1 s |               under 1 s |      under 1 s |        under 1 s |      under 1 s |
+| `wrong-id`   |                **60 s** |                **60 s** |      under 1 s |   **over 6 min** | **over 6 min** |
 
-Measured on December 23, 2026 with `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 and `fastmcp` 4.2.11, on Node.js 24 and Python 3.15. "Over 6 min" means that the client was still waiting when the test stopped it. The programs are in [examples](https://github.com/marden-melo/hangup/tree/main/examples), and the [Clients workflow](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) runs them all again.
+Measured on December 23, 2026 with `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 and `fastmcp` 4.2.11, on Node.js 24 and Python 3.15, except for `keep-alive`, measured on December 26 with the same versions of the clients on Python 3.13. "Over 6 min" means that the client was still waiting when the test stopped it. The programs are in [examples](https://github.com/marden-melo/hangup/tree/main/examples), and the [Clients workflow](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) runs them all again.
 
 [v1]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v1.js
 [v2]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v2.js
@@ -118,7 +120,13 @@ Hangup exits with 1 when your agent was stuck for longer than `--max`, so it can
 - run: npx hangup --max 5s -- node agent.js
 ```
 
-It exits with 2 when it could not test, for example because your command never called a tool.
+It exits with 2 when it could not test, for example because your command never called a tool or your `--target` could not be reached.
+
+In GitHub Actions, `--markdown` puts the results on the page of the run:
+
+```yaml
+- run: npx hangup --markdown -- node agent.js >> "$GITHUB_STEP_SUMMARY"
+```
 
 ## Break an agent you run yourself
 
@@ -158,9 +166,10 @@ When Hangup stops a stuck command, it stops `docker run` and not the container, 
 | `--listen <ip>`   | `127.0.0.1`  | The address to listen on                                     |
 | `--port <n>`      | `4870`       | Port for `hangup serve`                                      |
 | `--json`          |              | Print the results as JSON                                    |
+| `--markdown`      |              | Print the results as a Markdown table                        |
 | `--verbose`       |              | Print what your command printed                              |
 
-If your agent calls a paid model, each run costs what one run of your agent costs: nine in total, or two with a single `--fault`. Each fault that has to run again, alone, adds one.
+If your agent calls a paid model, each run costs what one run of your agent costs: ten in total, or two with a single `--fault`. Each fault that has to run again, alone, adds one.
 
 ## Use it in your tests
 

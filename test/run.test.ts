@@ -181,6 +181,32 @@ test('fails when the command does not exist', async () => {
   )
 })
 
+test('fails when the target cannot be reached, even if the command hides it', async () => {
+  const target = 'http://127.0.0.1:1/mcp'
+  await assert.rejects(
+    run({}, { target, faults: ['http-500'] }),
+    /Could not reach http:\/\/127\.0\.0\.1:1/,
+  )
+})
+
+test('tests a target that answers when the command tries again', async (t) => {
+  let asked = 0
+  const target = createServer((req, res) => {
+    if (++asked === 1) req.socket.destroy()
+    else res.end('{"jsonrpc":"2.0","id":1,"result":{}}')
+  }).listen(0, '127.0.0.1')
+  t.after(() => target.close())
+  await once(target, 'listening')
+  const url = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+  const [healthy] = await run({ CALLS: '2' }, { target: url, faults: [] })
+  assert.deepEqual([healthy?.outcome, healthy?.calls], ['ok', 2])
+})
+
+test('fails when no command could run', async () => {
+  for (const jobs of [0, NaN])
+    await assert.rejects(run({}, { jobs, faults: ['http-500'] }), /jobs must be at least 1/)
+})
+
 test('stops when it is aborted', async () => {
   const abort = new AbortController()
   setTimeout(() => abort.abort(), 1500)

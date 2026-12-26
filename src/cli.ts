@@ -2,7 +2,14 @@
 import { constants } from 'node:os'
 import { parseArgs, styleText } from 'node:util'
 import { faultNames, faults, toFaultName } from './faults.ts'
-import { formatDuration, formatResult, formatSummary, parseDuration, plain } from './format.ts'
+import {
+  formatDuration,
+  formatMarkdown,
+  formatResult,
+  formatSummary,
+  parseDuration,
+  plain,
+} from './format.ts'
 import { startLiveRows } from './live.ts'
 import { DEFAULT_MAX, DEFAULT_WAIT, runFaults } from './run.ts'
 import type { Result } from './run.ts'
@@ -35,12 +42,13 @@ const HELP = `
         --listen <ip>      the address to listen on (default 127.0.0.1, only this computer)
         --port <n>         port for serve (default ${DEFAULT_PORT})
         --json             print the results as JSON
+        --markdown         print the results as a Markdown table
         --verbose          print what your command printed
     -h, --help
     -v, --version
 
   Faults
-${faultNames.map((name) => `    ${name.padEnd(10)} ${faults[name].summary}`).join('\n')}
+${faultNames.map((name) => `    ${name.padEnd(11)} ${faults[name].summary}`).join('\n')}
 
   Exit code: 0 never stuck, 1 stuck (or crashed, with --fail-on-crash), 2 could not test.
 `
@@ -64,6 +72,7 @@ function readOptions(args: string[]) {
       listen: { type: 'string' },
       'fail-on-crash': { type: 'boolean' },
       json: { type: 'boolean' },
+      markdown: { type: 'boolean' },
       verbose: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
@@ -89,6 +98,10 @@ function readOptions(args: string[]) {
     throw new UsageError('--target must be an http or https address.')
   }
 
+  if (values.json && values.markdown) {
+    throw new UsageError('Choose either --json or --markdown.')
+  }
+
   return {
     ...values,
     positionals,
@@ -106,7 +119,9 @@ type Options = ReturnType<typeof readOptions>
 const indent = (text: string) => plain(text).trimEnd().replace(/^/gm, '    ')
 
 async function run(options: Options, command: [string, ...string[]]): Promise<number> {
-  const { json, verbose, max } = options
+  const { json, markdown, verbose, max } = options
+  // Only the results go to stdout, for another program to read.
+  const quiet = json || markdown
   const abort = new AbortController()
   let stopCode = 2
   for (const signal of STOP_SIGNALS) {
@@ -118,8 +133,8 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
   // Whoever was reading has gone, as in `hangup ... | head`.
   process.stdout.on('error', () => abort.abort())
 
-  if (!json) console.log(`\n  ${styleText('bold', 'hangup')}  ${command.join(' ')}\n`)
-  const live = json ? undefined : startLiveRows(process.stdout, max)
+  if (!quiet) console.log(`\n  ${styleText('bold', 'hangup')}  ${command.join(' ')}\n`)
+  const live = quiet ? undefined : startLiveRows(process.stdout, max)
   const results = await runFaults({
     ...options,
     command,
@@ -140,16 +155,16 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
   const crashed = options['fail-on-crash'] ? results.filter(hasCrashed).length : 0
   const healthy = results[0]!
   const couldTest = healthy.outcome === 'ok' && healthy.exitCode === 0
-  if (json) {
-    console.log(JSON.stringify(results, null, 2))
-  } else if (couldTest) {
+  if (json) console.log(JSON.stringify(results, null, 2))
+  if (markdown) console.log(formatMarkdown(results))
+  if (couldTest && !quiet) {
     console.log(`\n${formatSummary(results, max)}`)
     if (crashed > 0) console.log(`  Crashed in ${crashed} of ${results.length - 1}.`)
     console.log()
     if (results.some((result) => result.outcome === 'stuck')) {
       console.log(`  How to fix it: ${HOW_TO_FIX}\n`)
     }
-  } else {
+  } else if (!couldTest && !json) {
     const reason = healthy.killed
       ? `did not finish in ${formatDuration(healthy.ms)}. Give it longer with --wait`
       : healthy.signal
@@ -158,7 +173,7 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
           ? `failed with exit code ${healthy.exitCode}`
           : `never called ${options.method ?? 'tools/call'} on $HANGUP_URL. Your agent has to connect to that address`
     console.error(`\n  Nothing was broken and your command ${reason}.`)
-    if (!verbose && healthy.output) console.error(`\n${indent(healthy.output)}`)
+    if ((!verbose || markdown) && healthy.output) console.error(`\n${indent(healthy.output)}`)
     console.error()
   }
 
@@ -184,6 +199,7 @@ async function serve(options: Options): Promise<void> {
           `${event.method} ${styleText('red', 'broken')}${event.call > 1 ? `, call ${event.call}` : ''}`,
         )
       }
+      if (event.type === 'unreachable') log(styleText('yellow', event.error))
       if (event.type === 'gave-up') log(`your agent gave up after ${formatDuration(event.ms)}`)
     },
   }).catch((error: NodeJS.ErrnoException) => {

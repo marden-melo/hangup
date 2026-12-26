@@ -41,33 +41,35 @@ O comando precisa chamar pelo menos uma ferramenta e terminar sozinho. Funciona 
 
 ## O que ele quebra
 
-| Falha      | O que acontece                          |
-| ---------- | --------------------------------------- |
-| `end`      | A resposta termina sem conteúdo         |
-| `cut`      | A conexão cai no meio da resposta       |
-| `silent`   | A conexão fica aberta e não diz nada    |
-| `stall`    | O servidor nunca responde               |
-| `reset`    | A conexão é derrubada antes da resposta |
-| `http-500` | O servidor falha com erro 500           |
-| `bad-json` | A resposta chega pela metade            |
-| `wrong-id` | A resposta é de outro pedido            |
+| Falha        | O que acontece                               |
+| ------------ | -------------------------------------------- |
+| `end`        | A resposta termina sem conteúdo              |
+| `cut`        | A conexão cai no meio da resposta            |
+| `silent`     | A conexão fica aberta e não diz nada         |
+| `keep-alive` | A conexão só envia comentários de keep-alive |
+| `stall`      | O servidor nunca responde                    |
+| `reset`      | A conexão é derrubada antes da resposta      |
+| `http-500`   | O servidor falha com erro 500                |
+| `bad-json`   | A resposta chega pela metade                 |
+| `wrong-id`   | A resposta é de outro pedido                 |
 
 ## Como os clientes mais usados se saem
 
 Quanto tempo cada cliente ficou travado, com as opções padrão:
 
-| Falha      | [SDK TypeScript v1][v1] | [SDK TypeScript v2][v2] | [AI SDK][ai] |  [SDK Python][py] |     [FastMCP][fm] |
-| ---------- | ----------------------: | ----------------------: | -----------: | ----------------: | ----------------: |
-| `end`      |                **60 s** |                **60 s** | menos de 1 s |      menos de 1 s |      menos de 1 s |
-| `cut`      |                **60 s** |                **60 s** | menos de 1 s |      menos de 1 s |      menos de 1 s |
-| `silent`   |                **60 s** |                **60 s** |    **5 min** |         **5 min** | **mais de 6 min** |
-| `stall`    |                **60 s** |                **60 s** |    **5 min** |         **5 min** | **mais de 6 min** |
-| `reset`    |            menos de 1 s |            menos de 1 s | menos de 1 s |      menos de 1 s |      menos de 1 s |
-| `http-500` |            menos de 1 s |            menos de 1 s | menos de 1 s |      menos de 1 s |      menos de 1 s |
-| `bad-json` |            menos de 1 s |            menos de 1 s | menos de 1 s |      menos de 1 s |      menos de 1 s |
-| `wrong-id` |                **60 s** |                **60 s** | menos de 1 s | **mais de 6 min** | **mais de 6 min** |
+| Falha        | [SDK TypeScript v1][v1] | [SDK TypeScript v2][v2] |      [AI SDK][ai] |  [SDK Python][py] |     [FastMCP][fm] |
+| ------------ | ----------------------: | ----------------------: | ----------------: | ----------------: | ----------------: |
+| `end`        |                **60 s** |                **60 s** |      menos de 1 s |      menos de 1 s |      menos de 1 s |
+| `cut`        |                **60 s** |                **60 s** |      menos de 1 s |      menos de 1 s |      menos de 1 s |
+| `silent`     |                **60 s** |                **60 s** |         **5 min** |         **5 min** | **mais de 6 min** |
+| `keep-alive` |                **60 s** |                **60 s** | **mais de 6 min** | **mais de 6 min** | **mais de 6 min** |
+| `stall`      |                **60 s** |                **60 s** |         **5 min** |         **5 min** | **mais de 6 min** |
+| `reset`      |            menos de 1 s |            menos de 1 s |      menos de 1 s |      menos de 1 s |      menos de 1 s |
+| `http-500`   |            menos de 1 s |            menos de 1 s |      menos de 1 s |      menos de 1 s |      menos de 1 s |
+| `bad-json`   |            menos de 1 s |            menos de 1 s |      menos de 1 s |      menos de 1 s |      menos de 1 s |
+| `wrong-id`   |                **60 s** |                **60 s** |      menos de 1 s | **mais de 6 min** | **mais de 6 min** |
 
-Medido em 23 de dezembro de 2026 com `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 e `fastmcp` 4.2.11, no Node.js 24 e no Python 3.15. "Mais de 6 min" quer dizer que o cliente ainda estava esperando quando o teste o encerrou. Os programas estão em [examples](https://github.com/marden-melo/hangup/tree/main/examples), e o [workflow Clients](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) roda todos de novo.
+Medido em 23 de dezembro de 2026 com `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 e `fastmcp` 4.2.11, no Node.js 24 e no Python 3.15, menos a `keep-alive`, medida em 26 de dezembro com as mesmas versões dos clientes no Python 3.13. "Mais de 6 min" quer dizer que o cliente ainda estava esperando quando o teste o encerrou. Os programas estão em [examples](https://github.com/marden-melo/hangup/tree/main/examples), e o [workflow Clients](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) roda todos de novo.
 
 [v1]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v1.js
 [v2]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v2.js
@@ -118,7 +120,13 @@ O Hangup termina com código 1 quando o agente ficou travado por mais tempo que 
 - run: npx hangup --max 5s -- node agent.js
 ```
 
-Ele termina com código 2 quando não conseguiu testar, por exemplo porque o comando não chamou nenhuma ferramenta.
+Ele termina com código 2 quando não conseguiu testar, por exemplo porque o comando não chamou nenhuma ferramenta ou porque não alcançou o seu `--target`.
+
+No GitHub Actions, `--markdown` coloca o resultado na página da execução:
+
+```yaml
+- run: npx hangup --markdown -- node agent.js >> "$GITHUB_STEP_SUMMARY"
+```
 
 ## Quebre um agente que você mesmo abre
 
@@ -158,9 +166,10 @@ Quando o Hangup para um comando travado, ele para o `docker run`, e não o cont�
 | `--listen <ip>`   | `127.0.0.1`  | O endereço em que escuta                                  |
 | `--port <n>`      | `4870`       | Porta do `hangup serve`                                   |
 | `--json`          |              | Mostra o resultado em JSON                                |
+| `--markdown`      |              | Mostra o resultado como uma tabela em Markdown            |
 | `--verbose`       |              | Mostra o que o seu comando escreveu                       |
 
-Se o seu agente chama um modelo pago, cada execução custa o mesmo que rodar o agente uma vez: são nove no total, ou duas com um único `--fault`. Cada falha que precisa rodar de novo, sozinha, soma mais uma.
+Se o seu agente chama um modelo pago, cada execução custa o mesmo que rodar o agente uma vez: são dez no total, ou duas com um único `--fault`. Cada falha que precisa rodar de novo, sozinha, soma mais uma.
 
 ## Use nos seus testes
 

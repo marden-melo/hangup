@@ -19,6 +19,8 @@ export type HangupEvent =
    * cancelled the call or closed a connection that the fault keeps open.
    */
   | { type: 'gave-up'; id: Message['id']; ms: number; cancelled: boolean; call: number }
+  /** The target gave no valid answer to the client's messages, so Hangup answered with a 502. */
+  | { type: 'unreachable'; methods: string[]; error: string }
 
 export interface HangupOptions {
   /** How to break the calls. Without it every call is answered. */
@@ -60,7 +62,7 @@ interface BrokenCall {
   call: number
 }
 
-const LOCAL_HOST = /^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost)(?::\d+)?$/
+const LOCAL_HOST = /^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/
 
 /** Starts an MCP server, or a proxy in front of yours, that breaks calls on purpose. */
 export async function startHangup(options: HangupOptions = {}): Promise<Hangup> {
@@ -74,7 +76,8 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
   if (options.host !== undefined && !/^[\w.-]+$/.test(options.host)) {
     throw new Error('The host must be only a name, such as host.docker.internal.')
   }
-  const address = isIP(listen) === 6 ? `[${listen}]` : listen
+  // An IPv6 address can be written in many ways, and clients send the short one.
+  const address = isIP(listen) === 6 ? shortIPv6(listen) : listen
   const everywhere = listen === '0.0.0.0' || listen === '::'
   const name = options.host?.toLowerCase() ?? (everywhere ? '127.0.0.1' : address)
   const names = everywhere ? [name] : [name, address]
@@ -95,7 +98,8 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
     for (const message of messages ?? []) {
       if (message.method === 'notifications/cancelled') {
         const id = message.params?.requestId
-        const call = [...waiting].find((call) => call.id === id && call.session === session)
+        // A new client counts from the start again, so an older call may have the same id.
+        const call = [...waiting].findLast((call) => call.id === id && call.session === session)
         giveUp(call, true)
       }
     }
@@ -119,11 +123,15 @@ export async function startHangup(options: HangupOptions = {}): Promise<Hangup> 
     }
 
     if (target) {
-      forward(req, res, body, target)
+      const methods = (messages ?? []).flatMap((message) => message.method ?? [])
+      forward(req, res, body, target, (error) => {
+        if (methods.length > 0) onEvent?.({ type: 'unreachable', methods, error })
+        sendJson(res, 502, { error })
+      })
       return
     }
     allowWebApp(req, res)
-    if (messages) respond(req, res, messages)
+    if (messages) respond(req, res, messages, body.toString().trimStart().startsWith('['))
     else sendJson(res, 400, { error: 'The body is not JSON-RPC.' })
   }
 
@@ -176,7 +184,12 @@ function allowWebApp(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('vary', 'origin')
 }
 
-function respond(req: IncomingMessage, res: ServerResponse, messages: Message[]): void {
+function respond(
+  req: IncomingMessage,
+  res: ServerResponse,
+  messages: Message[],
+  batch: boolean,
+): void {
   if (req.method === 'OPTIONS') {
     res.setHeader('access-control-allow-methods', 'POST')
     res.setHeader(
@@ -192,17 +205,24 @@ function respond(req: IncomingMessage, res: ServerResponse, messages: Message[])
   }
   const answers = messages.filter(isRequest).map(answer)
   if (answers.length === 0) res.writeHead(202).end()
-  else sendJson(res, 200, messages.length === 1 ? answers[0] : answers)
+  else sendJson(res, 200, batch ? answers : answers[0])
 }
 
-function forward(req: IncomingMessage, res: ServerResponse, body: Buffer, target: URL): void {
+/** `fail` answers when the target does not. */
+function forward(
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: Buffer,
+  target: URL,
+  fail: (error: string) => void,
+): void {
   const send = target.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = { ...req.headers, host: target.host }
   const upstream = send(target, { method: req.method, path: req.url, headers }, (answered) => {
     const { statusCode: status = 0 } = answered
     if (status < 200 || status > 999) {
       answered.resume()
-      sendJson(res, 502, { error: `${target.origin} answered with the invalid status ${status}.` })
+      fail(`${target.origin} answered with the invalid status ${status}.`)
       return
     }
     const { location } = answered.headers
@@ -214,11 +234,18 @@ function forward(req: IncomingMessage, res: ServerResponse, body: Buffer, target
     answered.on('error', () => res.destroy())
   })
   upstream.on('error', (error) => {
+    // The client left, and that closed the connection to the target.
+    if (res.closed) return
     if (res.headersSent) res.destroy()
-    else sendJson(res, 502, { error: `Could not reach ${target.origin}: ${error.message}` })
+    else fail(`Could not reach ${target.origin}: ${error.message}`)
   })
   res.on('close', () => upstream.destroy())
   upstream.end(body)
+}
+
+function shortIPv6(address: string): string {
+  // An address with a zone, such as fe80::1%eth0, has no place in a URL.
+  return URL.parse(`http://[${address}]`)?.hostname ?? `[${address}]`
 }
 
 /** A redirect to the target itself has to come back through Hangup. */
