@@ -2,7 +2,7 @@
 
 The notes of the versions before this file are in the [releases](https://github.com/marden-melo/hangup/releases).
 
-## 0.3.0 (not released yet)
+## 0.3.0 (December 26, 2026)
 
 One more fault, results in Markdown, and fewer wrong results.
 
