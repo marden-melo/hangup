@@ -11,6 +11,7 @@ export interface Fault {
 
 // Long enough for the client to read the headers before the connection goes away.
 const OPEN_MS = 20
+const KEEP_ALIVE_MS = 1000
 
 function openStream(res: ServerResponse): void {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
@@ -36,6 +37,15 @@ const all = {
     summary: 'stream stays open and says nothing',
     holds: true,
     apply: openStream,
+  },
+  'keep-alive': {
+    summary: 'stream only sends keep-alive comments',
+    holds: true,
+    apply(res) {
+      openStream(res)
+      const timer = setInterval(() => res.write(': keep-alive\n\n'), KEEP_ALIVE_MS)
+      res.on('close', () => clearInterval(timer))
+    },
   },
   stall: {
     summary: 'server never responds',

@@ -27,8 +27,8 @@ test('prints a table and fails when the agent was stuck', () => {
   const args = ['-f', 'stall', '--max', '300ms', '--', process.execPath, agent]
   const { status, stdout } = hangup(args, { GIVE_UP_MS: '3000' })
   assert.equal(status, 1)
-  assert.match(stdout, /^ {2}healthy {3}ok +[\d.]+ m?s {3}nothing broken$/m)
-  assert.match(stdout, /^ {2}stall {5}STUCK +[\d.]+ m?s {3}server never responds$/m)
+  assert.match(stdout, /^ {2}healthy {5}ok +[\d.]+ m?s {3}nothing broken$/m)
+  assert.match(stdout, /^ {2}stall {7}STUCK +[\d.]+ m?s {3}server never responds$/m)
   assert.match(stdout, /Stuck for more than 300 ms in 1 of 1 fault\./)
   assert.match(stdout, /How to fix it: https:/)
 })
@@ -54,7 +54,7 @@ test('passes when the agent was never stuck', () => {
     agent,
   ])
   assert.equal(status, 0)
-  assert.match(stdout, /^ {2}http-500 {2}ok +[\d.]+ m?s {3}server fails with a 500$/m)
+  assert.match(stdout, /^ {2}http-500 {4}ok +[\d.]+ m?s {3}server fails with a 500$/m)
   assert.match(stdout, /Never stuck for more than 60\.0 s\.\n\n$/)
 })
 
@@ -80,6 +80,26 @@ test('prints JSON', () => {
       ['http-500', 'ok'],
     ],
   )
+})
+
+test('prints a Markdown table', () => {
+  const command = ['--markdown', '-f', 'stall', '--max', '300ms', '--', process.execPath, agent]
+  const stuck = hangup(command, { GIVE_UP_MS: '3000', QUIT: '7' })
+  assert.equal(stuck.status, 1)
+  const [head, line, healthy, stall, ...rest] = stuck.stdout.split('\n')
+  assert.equal(head, '| Fault | Outcome | Time | What happened |')
+  assert.equal(line, '| --- | --- | ---: | --- |')
+  assert.match(healthy!, /^\| healthy \| ok \| [\d.]+ m?s \| nothing broken \|$/)
+  assert.match(
+    stall!,
+    /^\| `stall` \| \*\*STUCK\*\* \| [\d.]+ m?s \| server never responds, exit code 7 \|$/,
+  )
+  assert.deepEqual(rest, [''])
+
+  const missed = hangup(command, { CALLS: '0' })
+  assert.equal(missed.status, 2)
+  assert.match(missed.stdout, /\| healthy \| missed \| {2}\| nothing broken \|\n$/)
+  assert.match(missed.stderr, /never called tools\/call/)
 })
 
 test('shows how the command ended when the call broke', () => {
@@ -133,6 +153,7 @@ test('explains wrong options', () => {
     [['serve', '--port', '70000'], /--port must be a whole number from 0 to 65535/],
     [['serve', '-f', 'end', '-f', 'cut'], /serve takes one --fault/],
     [['serve', '--', 'x'], /serve does not run a command/],
+    [['--json', '--markdown', '--', 'x'], /either --json or --markdown/],
     [['--nope'], /Unknown option/],
     [['--', 'hangup-no-such-command'], /There is no command/],
   ] as const) {
@@ -215,9 +236,10 @@ test('durations', () => {
     undefined,
     undefined,
   ])
-  assert.deepEqual([34.4, 999, 1000, 60_012].map(formatDuration), [
+  assert.deepEqual([34.4, 999, 999.6, 1000, 60_012].map(formatDuration), [
     '34 ms',
     '999 ms',
+    '1.0 s',
     '1.0 s',
     '60.0 s',
   ])
