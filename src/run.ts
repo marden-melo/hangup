@@ -73,7 +73,8 @@ const MAX_TIMER = 2 ** 31 - 1
 
 /**
  * Runs the command once with nothing broken and then once per fault.
- * Stops after the first run if the command failed or never made the call.
+ * Stops after the first run if the command failed or never made the call, and rejects if
+ * the target could not be reached in it.
  *
  * Commands that run at the same time can slow each other down, by waiting in line for the same
  * model for example. One that only looks stuck by its total time runs again, alone, and that
@@ -81,6 +82,9 @@ const MAX_TIMER = 2 ** 31 - 1
  */
 export async function runFaults(options: RunOptions): Promise<Result[]> {
   const { signal, onResult } = options
+  if (options.jobs !== undefined && !(options.jobs >= 1)) {
+    throw new Error('jobs must be at least 1.')
+  }
   const chosen = [...new Set((options.faults ?? faultNames).map(toFaultName))]
   const { result: healthy, usual } = await runOnce(options, null)
   signal?.throwIfAborted()
@@ -154,6 +158,9 @@ async function runOnce(
   /** When each broken call that is still waiting began. */
   const open = new Map<number, number>()
   let calls = 0
+  /** The calls that did not get to the target, and why. */
+  let lost = 0
+  let unreachable: string | undefined
   let calledAt: number | undefined
   let killed = false
   let output = ''
@@ -186,6 +193,11 @@ async function runOnce(
         const to = performance.now() - calledAt!
         open.delete(event.call)
         waits.push({ from: to - event.ms, to, cancelled: event.cancelled })
+        return
+      }
+      if (event.type === 'unreachable') {
+        lost += event.methods.filter((name) => name === (options.method ?? 'tools/call')).length
+        unreachable = event.error
         return
       }
       calls++
@@ -225,6 +237,9 @@ async function runOnce(
     // Something that left the process group may hold them open, and this process with them.
     child.stdout?.destroy()
     child.stderr?.destroy()
+
+    // The command may hide the error, and then nothing would be wrong with any fault.
+    if (fault === null && unreachable !== undefined && lost >= calls) throw new Error(unreachable)
 
     const exitCode = killed ? null : child.exitCode
     const took = endedAt - (calledAt ?? startedAt)

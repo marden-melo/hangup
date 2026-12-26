@@ -41,16 +41,17 @@ Your command has to make at least one tool call and then exit. It works with any
 
 ## What it breaks
 
-| Fault      | What happens                           |
-| ---------- | -------------------------------------- |
-| `end`      | The stream ends without an answer      |
-| `cut`      | The connection drops mid-stream        |
-| `silent`   | The stream stays open, saying nothing  |
-| `stall`    | The server never responds              |
-| `reset`    | The connection resets before an answer |
-| `http-500` | The server fails with a 500            |
-| `bad-json` | The answer is cut in half              |
-| `wrong-id` | The answer is for another request      |
+| Fault        | What happens                              |
+| ------------ | ----------------------------------------- |
+| `end`        | The stream ends without an answer         |
+| `cut`        | The connection drops mid-stream           |
+| `silent`     | The stream stays open, saying nothing     |
+| `keep-alive` | The stream only sends keep-alive comments |
+| `stall`      | The server never responds                 |
+| `reset`      | The connection resets before an answer    |
+| `http-500`   | The server fails with a 500               |
+| `bad-json`   | The answer is cut in half                 |
+| `wrong-id`   | The answer is for another request         |
 
 ## How popular clients do
 
@@ -118,7 +119,13 @@ Hangup exits with 1 when your agent was stuck for longer than `--max`, so it can
 - run: npx hangup --max 5s -- node agent.js
 ```
 
-It exits with 2 when it could not test, for example because your command never called a tool.
+It exits with 2 when it could not test, for example because your command never called a tool or your `--target` could not be reached.
+
+In GitHub Actions, `--markdown` puts the results on the page of the run:
+
+```yaml
+- run: npx hangup --markdown -- node agent.js >> "$GITHUB_STEP_SUMMARY"
+```
 
 ## Break an agent you run yourself
 
@@ -158,9 +165,10 @@ When Hangup stops a stuck command, it stops `docker run` and not the container, 
 | `--listen <ip>`   | `127.0.0.1`  | The address to listen on                                     |
 | `--port <n>`      | `4870`       | Port for `hangup serve`                                      |
 | `--json`          |              | Print the results as JSON                                    |
+| `--markdown`      |              | Print the results as a Markdown table                        |
 | `--verbose`       |              | Print what your command printed                              |
 
-If your agent calls a paid model, each run costs what one run of your agent costs: nine in total, or two with a single `--fault`. Each fault that has to run again, alone, adds one.
+If your agent calls a paid model, each run costs what one run of your agent costs: ten in total, or two with a single `--fault`. Each fault that has to run again, alone, adds one.
 
 ## Use it in your tests
 
