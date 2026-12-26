@@ -8,7 +8,7 @@ One more fault, results in Markdown, and fewer wrong results.
 
 ### New
 
-- `keep-alive`, a fault in which the stream stays open and only sends comments, as when the tool behind a proxy has died. It runs by default, so a full test runs your command ten times instead of nine, and a build can start to fail if your agent waits forever for an answer.
+- `keep-alive`, a fault in which the stream stays open and only sends comments, as when the tool behind a proxy has died. It runs by default, so a full test runs your command ten times instead of nine, and a build can start to fail if your agent waits forever for an answer. The AI SDK and the Python SDK, which let go of a silent stream after 5 minutes, were still waiting after 6.
 - `--markdown` prints the results as a table, for the page of a run in GitHub Actions.
 - `startHangup` reports an `unreachable` event when your `target` gives no valid answer, and `hangup serve` prints it.
 

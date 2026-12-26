@@ -57,18 +57,19 @@ Your command has to make at least one tool call and then exit. It works with any
 
 How long each client stayed stuck, with default options:
 
-| Fault      | [TypeScript SDK v1][v1] | [TypeScript SDK v2][v2] | [AI SDK][ai] | [Python SDK][py] |  [FastMCP][fm] |
-| ---------- | ----------------------: | ----------------------: | -----------: | ---------------: | -------------: |
-| `end`      |                **60 s** |                **60 s** |    under 1 s |        under 1 s |      under 1 s |
-| `cut`      |                **60 s** |                **60 s** |    under 1 s |        under 1 s |      under 1 s |
-| `silent`   |                **60 s** |                **60 s** |    **5 min** |        **5 min** | **over 6 min** |
-| `stall`    |                **60 s** |                **60 s** |    **5 min** |        **5 min** | **over 6 min** |
-| `reset`    |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
-| `http-500` |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
-| `bad-json` |               under 1 s |               under 1 s |    under 1 s |        under 1 s |      under 1 s |
-| `wrong-id` |                **60 s** |                **60 s** |    under 1 s |   **over 6 min** | **over 6 min** |
+| Fault        | [TypeScript SDK v1][v1] | [TypeScript SDK v2][v2] |   [AI SDK][ai] | [Python SDK][py] |  [FastMCP][fm] |
+| ------------ | ----------------------: | ----------------------: | -------------: | ---------------: | -------------: |
+| `end`        |                **60 s** |                **60 s** |      under 1 s |        under 1 s |      under 1 s |
+| `cut`        |                **60 s** |                **60 s** |      under 1 s |        under 1 s |      under 1 s |
+| `silent`     |                **60 s** |                **60 s** |      **5 min** |        **5 min** | **over 6 min** |
+| `keep-alive` |                **60 s** |                **60 s** | **over 6 min** |   **over 6 min** | **over 6 min** |
+| `stall`      |                **60 s** |                **60 s** |      **5 min** |        **5 min** | **over 6 min** |
+| `reset`      |               under 1 s |               under 1 s |      under 1 s |        under 1 s |      under 1 s |
+| `http-500`   |               under 1 s |               under 1 s |      under 1 s |        under 1 s |      under 1 s |
+| `bad-json`   |               under 1 s |               under 1 s |      under 1 s |        under 1 s |      under 1 s |
+| `wrong-id`   |                **60 s** |                **60 s** |      under 1 s |   **over 6 min** | **over 6 min** |
 
-Measured on December 23, 2026 with `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 and `fastmcp` 4.2.11, on Node.js 24 and Python 3.15. "Over 6 min" means that the client was still waiting when the test stopped it. The programs are in [examples](https://github.com/marden-melo/hangup/tree/main/examples), and the [Clients workflow](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) runs them all again.
+Measured on December 23, 2026 with `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 and `fastmcp` 4.2.11, on Node.js 24 and Python 3.15, except for `keep-alive`, measured on December 26 with the same versions of the clients on Python 3.13. "Over 6 min" means that the client was still waiting when the test stopped it. The programs are in [examples](https://github.com/marden-melo/hangup/tree/main/examples), and the [Clients workflow](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) runs them all again.
 
 [v1]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v1.js
 [v2]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v2.js
