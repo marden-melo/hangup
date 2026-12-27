@@ -2,6 +2,13 @@
 
 The notes of the versions before this file are in the [releases](https://github.com/marden-melo/hangup/releases).
 
+## Unreleased
+
+### Fixed
+
+- With `--times`, when `--target` stopped answering after the first run and your agent hid the error, Hangup said that the agent had recovered, and `--fail-on-crash` blamed the agent if it crashed. Now it says what happened and exits with 2.
+- `--json` also says on stderr why it could not test.
+
 ## 0.3.0 (December 26, 2026)
 
 One more fault, results in Markdown, and fewer wrong results.

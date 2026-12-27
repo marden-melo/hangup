@@ -202,6 +202,40 @@ test('tests a target that answers when the command tries again', async (t) => {
   assert.deepEqual([healthy?.outcome, healthy?.calls], ['ok', 2])
 })
 
+test('fails when the target stops answering after the first run', async (t) => {
+  /** Answers this many calls, and then none, or all of them but the next one. */
+  const startTarget = async (answers: number, recovers: boolean) => {
+    let asked = 0
+    const target = createServer((req, res) => {
+      asked++
+      if (asked <= answers || (recovers && asked > answers + 1)) {
+        res.end('{"jsonrpc":"2.0","id":1,"result":{}}')
+      } else req.socket.destroy()
+    }).listen(0, '127.0.0.1')
+    t.after(() => target.close())
+    await once(target, 'listening')
+    return `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+  }
+  const options = { times: 1, faults: ['http-500'] as const, max: 60_000 }
+  const seen: unknown[] = []
+  await assert.rejects(
+    run(
+      { CALLS: '2' },
+      {
+        ...options,
+        target: await startTarget(2, false),
+        onResult: ({ fault }) => seen.push(fault),
+      },
+    ),
+    /After http-500, .*Could not reach http:\/\/127\.0\.0\.1/,
+  )
+  assert.deepEqual(seen, [null])
+
+  const target = await startTarget(3, true)
+  const [, result] = await run({ CALLS: '3' }, { ...options, target })
+  assert.deepEqual([result?.outcome, result?.calls], ['ok', 3])
+})
+
 test('fails when no command could run', async () => {
   for (const jobs of [0, NaN])
     await assert.rejects(run({}, { jobs, faults: ['http-500'] }), /jobs must be at least 1/)
