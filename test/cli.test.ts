@@ -137,6 +137,11 @@ test('explains why it could not test', () => {
     /your command never called tools\/call on \$HANGUP_URL\. Your agent has to/,
   )
 
+  const json = hangup(['--json', '--', process.execPath, agent], { CALLS: '0' })
+  assert.equal(json.status, 2)
+  assert.equal(JSON.parse(json.stdout)[0].outcome, 'missed')
+  assert.match(json.stderr, /your command never called tools\/call/)
+
   const failed = hangup(['--', process.execPath, '-e', 'console.error("no key"); process.exit(4)'])
   assert.equal(failed.status, 2)
   assert.match(failed.stderr, /failed with exit code 4\.\n\n {4}no key/)
