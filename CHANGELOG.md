@@ -2,7 +2,7 @@
 
 The notes of the versions before this file are in the [releases](https://github.com/marden-melo/hangup/releases).
 
-## Unreleased
+## 0.3.1 (December 27, 2026)
 
 ### Fixed
 
