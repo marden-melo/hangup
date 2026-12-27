@@ -164,7 +164,7 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
     if (results.some((result) => result.outcome === 'stuck')) {
       console.log(`  How to fix it: ${HOW_TO_FIX}\n`)
     }
-  } else if (!couldTest && !json) {
+  } else if (!couldTest) {
     const reason = healthy.killed
       ? `did not finish in ${formatDuration(healthy.ms)}. Give it longer with --wait`
       : healthy.signal
@@ -173,7 +173,7 @@ async function run(options: Options, command: [string, ...string[]]): Promise<nu
           ? `failed with exit code ${healthy.exitCode}`
           : `never called ${options.method ?? 'tools/call'} on $HANGUP_URL. Your agent has to connect to that address`
     console.error(`\n  Nothing was broken and your command ${reason}.`)
-    if ((!verbose || markdown) && healthy.output) console.error(`\n${indent(healthy.output)}`)
+    if ((!verbose || quiet) && healthy.output) console.error(`\n${indent(healthy.output)}`)
     console.error()
   }
 

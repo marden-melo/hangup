@@ -74,7 +74,7 @@ const MAX_TIMER = 2 ** 31 - 1
 /**
  * Runs the command once with nothing broken and then once per fault.
  * Stops after the first run if the command failed or never made the call, and rejects if
- * the target could not be reached in it.
+ * the target could not be reached in it, or by the calls that a fault did not break.
  *
  * Commands that run at the same time can slow each other down, by waiting in line for the same
  * model for example. One that only looks stuck by its total time runs again, alone, and that
@@ -95,11 +95,16 @@ export async function runFaults(options: RunOptions): Promise<Result[]> {
   const results = new Map<FaultName, Result>()
   const jobs = Math.min(options.jobs ?? Infinity, chosen.length)
   const again: FaultName[] = []
+  let failure: Error | undefined
 
   async function work(): Promise<void> {
-    for (let fault = queue.shift(); fault && !signal?.aborted; fault = queue.shift()) {
-      const { result, seenStuck } = await runOnce(options, fault, usual)
-      if (signal?.aborted) return
+    for (let fault = queue.shift(); fault && !signal?.aborted && !failure; fault = queue.shift()) {
+      // The commands that are already running end first.
+      const run = await runOnce(options, fault, usual).catch((error: Error) => {
+        failure ??= error
+      })
+      if (signal?.aborted || !run) return
+      const { result, seenStuck } = run
       if (jobs > 1 && result.outcome === 'stuck' && !seenStuck) again.push(fault)
       else finish(fault, result)
     }
@@ -109,6 +114,8 @@ export async function runFaults(options: RunOptions): Promise<Result[]> {
     onResult?.(result)
   }
   await Promise.all(Array.from({ length: jobs }, work))
+  signal?.throwIfAborted()
+  if (failure) throw failure
   for (const fault of again) {
     signal?.throwIfAborted()
     const { result } = await runOnce(options, fault, usual)
@@ -158,6 +165,8 @@ async function runOnce(
   /** When each broken call that is still waiting began. */
   const open = new Map<number, number>()
   let calls = 0
+  /** The calls that were not broken. */
+  let passed = 0
   /** The calls that did not get to the target, and why. */
   let lost = 0
   let unreachable: string | undefined
@@ -201,6 +210,7 @@ async function runOnce(
         return
       }
       calls++
+      if (event.type === 'answered') passed++
       const first = calledAt === undefined
       calledAt ??= performance.now()
       if (event.type === 'broken') open.set(event.call, performance.now() - calledAt)
@@ -239,7 +249,10 @@ async function runOnce(
     child.stderr?.destroy()
 
     // The command may hide the error, and then nothing would be wrong with any fault.
-    if (fault === null && unreachable !== undefined && lost >= calls) throw new Error(unreachable)
+    if (unreachable !== undefined && lost >= passed && (fault === null || passed > 0)) {
+      if (fault === null) throw new Error(unreachable)
+      throw new Error(`After ${fault}, no other call got an answer. ${unreachable}`)
+    }
 
     const exitCode = killed ? null : child.exitCode
     const took = endedAt - (calledAt ?? startedAt)
