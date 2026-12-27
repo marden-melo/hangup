@@ -2,6 +2,12 @@
 
 The notes of the versions before this file are in the [releases](https://github.com/marden-melo/hangup/releases).
 
+## 0.3.2 (December 27, 2026)
+
+### Fixed
+
+- The `echo` tool of the built-in server now says that it only reads and changes nothing, with the four tool annotations of MCP. An agent that asks before calling a tool that could be destructive has no reason to ask here.
+
 ## 0.3.1 (December 27, 2026)
 
 ### Fixed

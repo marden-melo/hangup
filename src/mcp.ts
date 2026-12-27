@@ -19,6 +19,13 @@ const echo = {
     type: 'object',
     properties: { text: { type: 'string' } },
   },
+  // Without these, a client has to assume that the tool can destroy something, and may ask first.
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
 }
 
 export function isRequest(message: Message): boolean {

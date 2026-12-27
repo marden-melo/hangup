@@ -48,6 +48,18 @@ test('answers every call when there is no fault', async (t) => {
   assert.deepEqual(events, [{ type: 'answered', id: 7, method: 'tools/call' }])
 })
 
+test('says that its tool is safe to call', async (t) => {
+  const { url } = await start(t)
+  const { result } = await json(await post(url, { id: 1, method: 'tools/list' }))
+  assert.equal(result.tools.length, 1)
+  assert.deepEqual(result.tools[0].annotations, {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  })
+})
+
 test('answers a batch with a list, even when it has one request', async (t) => {
   const { url } = await start(t)
   const ping = { jsonrpc: '2.0', id: 1, method: 'ping' }
