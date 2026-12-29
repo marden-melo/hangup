@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { startHangup } from '../src/index.ts'
 import type { FaultName, HangupEvent, HangupOptions } from '../src/index.ts'
 
@@ -84,6 +85,59 @@ test('offers a version it knows when the client asks for another', async (t) => 
     params: { protocolVersion: '1999-01-01' },
   })
   assert.equal((await json(hello)).result.protocolVersion, '2025-11-25')
+})
+
+test('speaks the current version, in which each request says its version', async (t) => {
+  const { url, events } = await start(t)
+  const ask = (method: string, version = '2026-07-28', params = {}) =>
+    post(url, {
+      id: 1,
+      method,
+      params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': version } },
+    })
+
+  const { result } = await json(await ask('server/discover'))
+  assert.ok(result.supportedVersions.includes('2026-07-28'))
+  assert.equal(result.resultType, 'complete')
+  const called = await json(await ask('tools/call', undefined, call.params))
+  assert.deepEqual(called.result.content, [{ type: 'text', text: 'hi' }])
+  assert.deepEqual(events, [{ type: 'answered', id: 1, method: 'tools/call' }])
+  assert.equal((await ask('initialize')).status, 404)
+
+  const future = await ask('tools/list', '2099-01-01')
+  assert.equal(future.status, 400)
+  const { error } = await json(future)
+  assert.equal(error.code, -32022)
+  assert.ok(error.data.supported.includes('2026-07-28'))
+  assert.equal(error.data.requested, '2099-01-01')
+})
+
+test('the official client uses the current version when asked to', async (t) => {
+  for (const mode of ['auto', { pin: '2026-07-28' }] as const) {
+    const { url, events } = await start(t)
+    const client = new Client({ name: 'test', version: '1' }, { versionNegotiation: { mode } })
+    await client.connect(new StreamableHTTPClientTransport(new URL(url)))
+    assert.equal(client.getNegotiatedProtocolVersion(), '2026-07-28')
+    assert.equal((await client.listTools()).tools[0]!.name, 'echo')
+    const { content } = await client.callTool({ name: 'echo', arguments: { text: 'hi' } })
+    assert.deepEqual(content, [{ type: 'text', text: 'hi' }])
+    assert.equal(events.length, 1)
+    await client.close()
+  }
+})
+
+test('sees the current client give up on a call', async (t) => {
+  const { url, events } = await start(t, { fault: 'silent' })
+  const mode = 'auto'
+  const client = new Client({ name: 'test', version: '1' }, { versionNegotiation: { mode } })
+  await client.connect(new StreamableHTTPClientTransport(new URL(url)))
+  await assert.rejects(client.callTool({ name: 'echo' }, { timeout: 300 }))
+  while (events.length < 2) await sleep(10)
+  assert.deepEqual(
+    events.map(({ type }) => type),
+    ['broken', 'gave-up'],
+  )
+  await client.close()
 })
 
 test('only breaks the chosen method', async (t) => {
