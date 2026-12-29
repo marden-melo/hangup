@@ -11,7 +11,8 @@ jobs:
   measure:
     name: ${{ matrix.example }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A client that crashes as soon as it lets go runs again, alone, for each long fault.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
