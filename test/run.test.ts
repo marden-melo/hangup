@@ -334,6 +334,18 @@ test('runs again, alone, only what was not seen waiting', async () => {
   assert.equal(await seen({ GIVE_UP_MS: '3000', THINK_MS: '1000' }, ['stall', 'silent']), 3)
 })
 
+test('does not run again what it killed while the call was waiting', async () => {
+  const started: unknown[] = []
+  const faults: FaultName[] = ['silent', 'stall', 'keep-alive']
+  const onStart = (fault: unknown) => started.push(fault)
+  const results = await run({}, { faults, max: 500, wait: 4000, onStart })
+  assert.deepEqual(table(results), [
+    [null, 'ok', false],
+    ...faults.map((name) => [name, 'stuck', true]),
+  ])
+  assert.equal(started.length, 4)
+})
+
 test('puts an address with $ in the arguments as it is', async () => {
   const target = 'http://127.0.0.1:9/mcp?k=a$$b$&c'
   const command = [process.execPath, '-p', 'process.argv[1]', '{url}'] as const

@@ -172,6 +172,8 @@ async function runOnce(
   let unreachable: string | undefined
   let calledAt: number | undefined
   let killed = false
+  /** The calls that were still waiting when the command was killed, which closes them. */
+  let waitingAtKill: number[] = []
   let output = ''
   let timer: NodeJS.Timeout | undefined
   let child: ChildProcess | undefined
@@ -184,6 +186,7 @@ async function runOnce(
     timer = setTimeout(
       () => {
         killed = true
+        waitingAtKill = [...open.values()]
         kill()
       },
       Math.min(ms, MAX_TIMER),
@@ -256,10 +259,11 @@ async function runOnce(
 
     const exitCode = killed ? null : child.exitCode
     const took = endedAt - (calledAt ?? startedAt)
-    const held = fault !== null && faults[fault].holds === true && open.size > 0
+    const waiting = killed ? waitingAtKill : [...open.values()]
+    const held = fault !== null && faults[fault].holds === true && waiting.length > 0
     // Connections may close a little after the command ended, too late to be seen here.
     if (held) {
-      for (const from of open.values()) waits.push({ from, to: took, cancelled: false })
+      for (const from of waiting) waits.push({ from, to: took, cancelled: false })
     }
     const ms =
       fault === null

@@ -2,6 +2,16 @@
 
 The notes of the versions before this file are in the [releases](https://github.com/marden-melo/hangup/releases).
 
+## 0.4.0 (December 29, 2026)
+
+### New
+
+- The built-in server speaks the current version of MCP, 2026-07-28, in which there is no `initialize`. A client that only speaks this one could not connect, and one that tries it first went back to the version of 2025, so that was the one being tested. With `--target`, Hangup already let any version through.
+
+### Fixed
+
+- A command that was still waiting for its call when Hangup killed it could run again, alone, although there was nothing left to find out. With three faults of 70 seconds, that was up to three minutes and a half more, and one more paid run of your agent for each.
+
 ## 0.3.2 (December 27, 2026)
 
 ### Fixed

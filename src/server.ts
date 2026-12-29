@@ -205,7 +205,10 @@ function respond(
   }
   const answers = messages.filter(isRequest).map(answer)
   if (answers.length === 0) res.writeHead(202).end()
-  else sendJson(res, 200, batch ? answers : answers[0])
+  else if (batch) {
+    const list = answers.map(({ message }) => message)
+    sendJson(res, 200, list)
+  } else sendJson(res, answers[0]!.status, answers[0]!.message)
 }
 
 /** `fail` answers when the target does not. */
