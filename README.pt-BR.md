@@ -69,7 +69,7 @@ Quanto tempo cada cliente ficou travado, com as opções padrão:
 | `bad-json`   |            menos de 1 s |            menos de 1 s |      menos de 1 s |      menos de 1 s |      menos de 1 s |
 | `wrong-id`   |                **60 s** |                **60 s** |      menos de 1 s | **mais de 6 min** | **mais de 6 min** |
 
-Medido em 23 de dezembro de 2026 com `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 e `fastmcp` 4.2.11, no Node.js 24 e no Python 3.15, menos a `keep-alive`, medida em 26 de dezembro com as mesmas versões dos clientes no Python 3.13. "Mais de 6 min" quer dizer que o cliente ainda estava esperando quando o teste o encerrou. Os programas estão em [examples](https://github.com/marden-melo/hangup/tree/main/examples), e o [workflow Clients](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) roda todos de novo.
+Medido em 29 de dezembro de 2026 com `@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0, `@ai-sdk/mcp` 2.0.121, `mcp` 2.4.1 e `fastmcp` 4.2.12, no Node.js 24 e no Python do Ubuntu 26.04. "Mais de 6 min" quer dizer que o cliente ainda estava esperando quando o teste o encerrou. Os programas estão em [examples](https://github.com/marden-melo/hangup/tree/main/examples), e o [workflow Clients](https://github.com/marden-melo/hangup/actions/workflows/clients.yml) roda todos de novo.
 
 [v1]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v1.js
 [v2]: https://github.com/marden-melo/hangup/blob/main/examples/official-sdk-v2.js
